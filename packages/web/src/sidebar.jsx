@@ -82,8 +82,17 @@ function TeamSwitcher({ onSwitchTeam, onManageMembers, onCreateProject }) {
   const running = (teamId) => runningForScope(teamId) > 0
     ? <span className="running-dots" aria-label="有对话正在运行" title="有对话正在运行"><span /><span /><span /></span>
     : null;
+  // The tabs scroll (sideways on a phone, see the CSS) so a long project list
+  // can't push the conversation list off screen — found live: with ~15
+  // projects the wrapped tabs alone took a third of a phone's height. Keep
+  // whichever one is active in view.
+  const navRef = useRef(null);
+  useEffect(() => {
+    navRef.current?.querySelector('button.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [state.activeTeamId, state.teams.length]);
   return (
-    <nav className="tabs team-switcher">
+    <div className="team-switcher-row">
+    <nav className="tabs team-switcher" ref={navRef}>
       <button
         type="button" className={!state.activeTeamId ? 'active' : ''}
         onClick={() => onSwitchTeam(null)}
@@ -95,11 +104,13 @@ function TeamSwitcher({ onSwitchTeam, onManageMembers, onCreateProject }) {
           title={t.kind === 'multi' ? '多 agent 编排项目' : undefined}
         >{t.name}{t.kind === 'multi' && <span className="kind-badge">多</span>}{dot(t.id)}{running(t.id)}</button>
       ))}
-      {activeTeam?.role === 'owner' && (
-        <button type="button" className="ghost" title="管理项目成员" onClick={() => onManageMembers(activeTeam)}>⚙</button>
-      )}
-      <button type="button" className="ghost" title="新建项目" onClick={onCreateProject}>+ 新建项目</button>
     </nav>
+      {/* Outside the scrolling strip, so they never scroll away with it. */}
+      {activeTeam?.role === 'owner' && (
+        <button type="button" className="ghost team-switcher-ctl" title="管理项目成员" onClick={() => onManageMembers(activeTeam)}>⚙</button>
+      )}
+      <button type="button" className="ghost team-switcher-ctl" title="新建项目" onClick={onCreateProject}>+ 项目</button>
+    </div>
   );
 }
 
@@ -122,6 +133,13 @@ export function Sidebar({ open, selectedTaskId, openPanes, onNewDraft, onSelect,
   const now = useNow(tasks.some(t => RUNNING_STATUSES.has(t.status) && t.run_started_at));
   const sources = [...state.conversationSources.values()].sort((a, b) => (b.mtime ?? 0) - (a.mtime ?? 0));
   const nodes = [...state.nodes.values()];
+  // Past a handful, the chips wrap into rows that crowd out the conversation
+  // list (found live on a phone: a dozen nodes took six rows). Fold them into
+  // one summary line that still says what needs attention.
+  const [nodesOpen, setNodesOpen] = useState(false);
+  const foldNodes = nodes.length > 3;
+  const offlineCount = nodes.filter(n => n.status !== 'online').length;
+  const outdatedCount = nodes.filter(n => nodeCliOutdated(n)).length;
   const sourceStatus = state.sourceStatus[state.activeTeamId || 'personal'] || {};
   const teamsModalTask = teamsModalTaskId ? tasks.find(t => t.id === teamsModalTaskId) : null;
 
@@ -239,7 +257,16 @@ export function Sidebar({ open, selectedTaskId, openPanes, onNewDraft, onSelect,
       </nav>
 
       <div className="sidebar-footer">
-        <div className="node-strip">
+        {foldNodes && (
+          <button type="button" className="ghost node-summary" aria-expanded={nodesOpen} onClick={() => setNodesOpen(o => !o)}>
+            <span>🖥 {nodes.length} 个节点</span>
+            {offlineCount ? <span className="node-summary-bad">{offlineCount} 离线</span> : <span className="muted">全部在线</span>}
+            {outdatedCount > 0 && <span className="node-chip-upgrade" title="有节点的 agent CLI 可以升级">⬆ {outdatedCount}</span>}
+            {!state.wsConnected && <span className="chip st-failed">连接断开</span>}
+            <span className="muted node-summary-caret">{nodesOpen ? '▾' : '▸'}</span>
+          </button>
+        )}
+        {(!foldNodes || nodesOpen) && <div className={`node-strip ${foldNodes ? 'node-strip-open' : ''}`}>
           {nodes.map(n => {
             // Quiet marker, not a warning: an outdated CLI still works right
             // up until a model rejects its request body, so this is a nudge
@@ -262,12 +289,14 @@ export function Sidebar({ open, selectedTaskId, openPanes, onNewDraft, onSelect,
             );
           })}
           {!nodes.length && <span className="muted">无节点</span>}
-          {!state.wsConnected && <span className="chip st-failed">连接断开</span>}
+          {!foldNodes && !state.wsConnected && <span className="chip st-failed">连接断开</span>}
+        </div>}
+        <div className="sidebar-actions">
+          <button className="ghost sidebar-btn" onClick={() => setShowAddNode(true)}>+ 添加节点</button>
+          <button className="ghost sidebar-btn" onClick={() => setShowNodeManage(true)}>⚙ 节点管理</button>
+          <button className="ghost sidebar-btn" onClick={() => setShowArchived(true)}>📥 已归档</button>
+          {pushState !== 'on' && <button className="ghost sidebar-btn" onClick={onEnablePush}>🔔 开启推送</button>}
         </div>
-        <button className="ghost sidebar-btn" onClick={() => setShowAddNode(true)}>+ 添加节点</button>
-        <button className="ghost sidebar-btn" onClick={() => setShowNodeManage(true)}>⚙ 节点管理</button>
-        <button className="ghost sidebar-btn" onClick={() => setShowArchived(true)}>📥 已归档</button>
-        {pushState !== 'on' && <button className="ghost sidebar-btn" onClick={onEnablePush}>🔔 开启推送</button>}
         <div className="user-menu">
           <button className="ghost sidebar-btn user-menu-btn" onClick={() => setMenuOpen(!menuOpen)}>
             {user?.username || '…'}{user?.isAdmin ? ' (管理员)' : ''}
