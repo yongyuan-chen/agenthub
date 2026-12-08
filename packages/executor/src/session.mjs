@@ -3,6 +3,7 @@
 // --permission-prompt-tool stdio + an initialize handshake), decisions go back
 // as control_response. Validated against claude 2.1.105.
 import { spawn } from 'node:child_process';
+import fs from 'node:fs';
 import readline from 'node:readline';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -12,7 +13,7 @@ import { nativeEnv } from './native-auth.mjs';
 // agentsFile: set only for multiagent conversations — the path written by
 // multiagent.mjs's writeAgentsFile, and the main thread runs as its
 // orchestrator role.
-export function buildClaudeArgs({ permissionMode = 'default', resumeSessionId = null, agentsFile = null } = {}) {
+export function buildClaudeArgs({ permissionMode = 'default', resumeSessionId = null, agentsFile = null, settingsFile = null } = {}) {
   const args = [
     '-p',
     '--input-format', 'stream-json',
@@ -22,13 +23,59 @@ export function buildClaudeArgs({ permissionMode = 'default', resumeSessionId = 
     '--permission-prompt-tool', 'stdio',
   ];
   if (resumeSessionId) args.push('--resume', resumeSessionId);
-  if (agentsFile) {
-    // Spawned through a shell on Windows (see start()), which splits on
-    // spaces — and workRoot is usually under a user profile that can have one.
-    const file = process.platform === 'win32' && /\s/.test(agentsFile) ? `"${agentsFile}"` : agentsFile;
-    args.push('--agents', file, '--agent', ORCHESTRATOR_AGENT);
-  }
+  if (agentsFile) args.push('--agents', shellSafePath(agentsFile), '--agent', ORCHESTRATOR_AGENT);
+  if (settingsFile) args.push('--settings', shellSafePath(settingsFile));
   return args;
+}
+
+// Spawned through a shell on Windows (see start()), which splits on
+// spaces — and workRoot is usually under a user profile that can have one.
+function shellSafePath(file) {
+  return process.platform === 'win32' && /\s/.test(file) ? `"${file}"` : file;
+}
+
+// Claude Code deletes transcripts older than cleanupPeriodDays (default 30)
+// every time it starts. A conversation left alone for a month then fails
+// with "No conversation found" on its next message — the board still shows
+// the whole history, but the agent's context is gone. Found live on a
+// project conversation that sat idle for 33 days.
+export const KEEP_TRANSCRIPTS_SETTINGS = { cleanupPeriodDays: 3650000 };
+
+// Settings passed with --settings outrank the user's and the project's
+// settings.json. That matters for the relay: an `env` block in
+// ~/.claude/settings.json (the usual way people point their own terminal at a
+// relay) is applied by the CLI *after* it starts, so it silently replaced the
+// key AgentHub put in the child's env. Found live: a real_config_dir task kept
+// failing with "401 API key is disabled" whichever profile it was switched
+// to, because ~/.claude/settings.json pinned an old, revoked
+// ANTHROPIC_AUTH_TOKEN. Pinning the profile's values here as well makes the
+// profile win. AUTH_TOKEN gets the same key rather than being left alone,
+// since a user-level AUTH_TOKEN takes precedence over API_KEY.
+//
+// provider = null (本机账号) adds no env: native tasks use exactly what the
+// user's terminal would.
+export function claudeFlagSettings(provider) {
+  const settings = { ...KEEP_TRANSCRIPTS_SETTINGS };
+  if (provider) {
+    settings.env = {
+      ANTHROPIC_BASE_URL: provider.baseUrl,
+      ANTHROPIC_API_KEY: provider.apiKey,
+      ANTHROPIC_AUTH_TOKEN: provider.apiKey,
+    };
+    if (provider.model) settings.env.ANTHROPIC_MODEL = provider.model;
+  }
+  return settings;
+}
+
+// A file rather than inline JSON: the relay key would otherwise sit in argv,
+// readable by every user on the machine through ps. One per spawn (two tasks
+// can use different profiles), owner-only, removed when the process exits.
+function writeFlagSettings(workRoot, settings) {
+  const dir = path.join(workRoot, 'claude-settings');
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const file = path.join(dir, `${randomUUID()}.json`);
+  fs.writeFileSync(file, JSON.stringify(settings), { mode: 0o600 });
+  return file;
 }
 
 export class ClaudeSession {
@@ -67,7 +114,8 @@ export class ClaudeSession {
   start() {
     const { config, cwd, resumeSessionId, permissionMode, realConfigDir, allowRootBypass, agentMode } = this.opts;
     const agentsFile = agentMode === 'multi' ? writeAgentsFile(config.workRoot) : null;
-    const args = buildClaudeArgs({ permissionMode, resumeSessionId, agentsFile });
+    this._settingsFile = writeFlagSettings(config.workRoot, claudeFlagSettings(config.provider?.native ? null : config.provider));
+    const args = buildClaudeArgs({ permissionMode, resumeSessionId, agentsFile, settingsFile: this._settingsFile });
 
     let env;
     if (config.provider?.native) {
@@ -124,6 +172,7 @@ export class ClaudeSession {
     this.child.stderr.on('data', d => { this._stderr = (this._stderr + d).slice(-4000); });
     this.child.on('exit', (code) => {
       this.alive = false;
+      this._removeSettingsFile();
       if (this._exited) return;
       this._exited = true;
       const err = (code === 0 || code === null || this._killed)
@@ -133,6 +182,7 @@ export class ClaudeSession {
     });
     this.child.on('error', (e) => {
       this.alive = false;
+      this._removeSettingsFile();
       if (this._exited) return;
       this._exited = true;
       this.opts.onExit(e);
@@ -144,6 +194,12 @@ export class ClaudeSession {
     // SDK-host handshake: without it the CLI auto-denies instead of routing
     // permission requests to us.
     this._write({ type: 'control_request', request_id: `init-${randomUUID()}`, request: { subtype: 'initialize' } });
+  }
+
+  _removeSettingsFile() {
+    if (!this._settingsFile) return;
+    try { fs.unlinkSync(this._settingsFile); } catch { /* already gone */ }
+    this._settingsFile = null;
   }
 
   _write(obj) {

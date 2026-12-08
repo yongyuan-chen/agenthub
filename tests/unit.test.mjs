@@ -7,7 +7,8 @@ import path from 'node:path';
 import { ulid, userCanTransition, sha256Hex } from '../packages/shared/protocol.mjs';
 import { sendWebPush } from '../packages/worker/src/push.mjs';
 import { listDirs } from '../packages/executor/src/cloudlink.mjs';
-import { buildClaudeArgs } from '../packages/executor/src/session.mjs';
+import { buildClaudeArgs, claudeFlagSettings, ClaudeSession } from '../packages/executor/src/session.mjs';
+import { keepIsolatedTranscripts } from '../packages/executor/src/config.mjs';
 import { multiAgentDefinitions, writeAgentsFile, ORCHESTRATOR_AGENT, withRoster, stripRoster } from '../packages/executor/src/multiagent.mjs';
 import { transcriptLineToEvents } from '../packages/executor/src/sessions.mjs';
 import { fmtDuration } from '../packages/web/src/format.js';
@@ -32,6 +33,61 @@ test('Claude CLI arguments never impose AgentHub turn or cost limits', () => {
     assert.ok(!args.includes('--max-budget-usd'));
     assert.ok(!args.includes('100'));
   }
+});
+
+test('Claude CLI settings file: relay values outrank ~/.claude/settings.json, transcripts are kept', () => {
+  assert.deepEqual(buildClaudeArgs({ settingsFile: '/w/claude-settings/x.json' }).slice(-2), ['--settings', '/w/claude-settings/x.json']);
+  assert.ok(!buildClaudeArgs().includes('--settings'));
+
+  // A user-level ANTHROPIC_AUTH_TOKEN beats ANTHROPIC_API_KEY, so both carry the profile's key.
+  assert.deepEqual(claudeFlagSettings({ baseUrl: 'https://relay', apiKey: 'sk-profile', model: 'claude-opus-5' }), {
+    cleanupPeriodDays: 3650000,
+    env: { ANTHROPIC_BASE_URL: 'https://relay', ANTHROPIC_API_KEY: 'sk-profile', ANTHROPIC_AUTH_TOKEN: 'sk-profile', ANTHROPIC_MODEL: 'claude-opus-5' },
+  });
+  assert.equal(claudeFlagSettings({ baseUrl: 'https://relay', apiKey: 'sk' }).env.ANTHROPIC_MODEL, undefined);
+  // 本机账号: nothing about credentials is pinned.
+  assert.deepEqual(claudeFlagSettings(null), { cleanupPeriodDays: 3650000 });
+});
+
+test('Claude session: the settings file is owner-only, passed to the CLI, and gone once it exits', { skip: process.platform === 'win32' }, async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ah-flagset-'));
+  const bin = path.join(root, 'fake-claude');
+  const dump = path.join(root, 'dump.json');
+  fs.writeFileSync(bin, `#!${process.execPath}
+const fs = require('fs');
+const file = process.argv[process.argv.indexOf('--settings') + 1];
+fs.writeFileSync(${JSON.stringify(dump)}, JSON.stringify({ file, mode: fs.statSync(file).mode & 0o777, settings: JSON.parse(fs.readFileSync(file, 'utf8')) }));
+`, { mode: 0o755 });
+  const exited = new Promise(resolve => {
+    new ClaudeSession({
+      config: { claudeBin: bin, workRoot: root, provider: { baseUrl: 'https://relay', apiKey: 'sk-profile', model: 'm' } },
+      cwd: root, permissionMode: 'default', onMessage() {}, onPermission: async () => ({ behavior: 'deny' }), onExit: resolve,
+    }).start();
+  });
+  assert.equal(await exited, null);
+  const seen = JSON.parse(fs.readFileSync(dump, 'utf8'));
+  assert.equal(seen.mode, 0o600);
+  assert.equal(seen.settings.env.ANTHROPIC_AUTH_TOKEN, 'sk-profile');
+  assert.ok(!fs.existsSync(seen.file), 'the key does not outlive the process');
+});
+
+test('isolated claude-config keeps idle transcripts, without clobbering its existing settings', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ah-cfgdir-'));
+  const file = path.join(dir, 'settings.json');
+  keepIsolatedTranscripts(file);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { cleanupPeriodDays: 3650000 });
+
+  fs.writeFileSync(file, JSON.stringify({ theme: 'dark' }));
+  keepIsolatedTranscripts(file);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { theme: 'dark', cleanupPeriodDays: 3650000 });
+
+  fs.writeFileSync(file, JSON.stringify({ cleanupPeriodDays: 90 }));
+  keepIsolatedTranscripts(file);
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).cleanupPeriodDays, 90, 'an explicit choice stands');
+
+  fs.writeFileSync(file, '{ not json');
+  keepIsolatedTranscripts(file);
+  assert.equal(fs.readFileSync(file, 'utf8'), '{ not json', 'an unreadable file is left for its owner to fix');
 });
 
 test('multiagent: the main thread runs as an orchestrator that cannot change anything itself', () => {

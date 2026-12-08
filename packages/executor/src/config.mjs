@@ -24,6 +24,25 @@ const DEFAULTS = {
   workRoot: path.join(os.homedir(), 'agenthub'),
 };
 
+// Every AgentHub-spawned claude already gets cleanupPeriodDays through
+// --settings (session.mjs's KEEP_TRANSCRIPTS_SETTINGS), but the board also
+// hands out `CLAUDE_CONFIG_DIR=... claude --resume <id>` for the terminal —
+// and a claude started that way would still run the default 30-day cleanup
+// over the isolated dir and delete every idle conversation's transcript. So
+// the dir's own user settings say it too. Merged into an existing file
+// rather than overwriting it; an unreadable one, or one that already sets
+// its own period, is left alone.
+export function keepIsolatedTranscripts(file) {
+  let settings = {};
+  if (fs.existsSync(file)) {
+    try { settings = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return; }
+    if (!settings || typeof settings !== 'object' || Array.isArray(settings)) return;
+    if ('cleanupPeriodDays' in settings) return;
+  }
+  settings.cleanupPeriodDays = 3650000;
+  try { fs.writeFileSync(file, JSON.stringify(settings, null, 2) + '\n'); } catch { /* best effort */ }
+}
+
 export function loadConfig(explicitPath) {
   const p = explicitPath
     || process.env.AGENTHUB_CONFIG
@@ -56,6 +75,7 @@ export function loadConfig(explicitPath) {
   fs.mkdirSync(path.join(cfg.workRoot, 'scratch'), { recursive: true });
   fs.mkdirSync(path.join(cfg.workRoot, 'repos'), { recursive: true });
   fs.mkdirSync(path.join(cfg.workRoot, 'claude-config'), { recursive: true });
+  keepIsolatedTranscripts(path.join(cfg.workRoot, 'claude-config', 'settings.json'));
   // One stable CODEX_HOME per node, shared by every codex task: thread/resume
   // only ever looks for sessions/ under the CODEX_HOME its app-server was
   // booted with, so a per-task home would make resume impossible. Per-task
