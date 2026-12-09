@@ -1,11 +1,19 @@
 # AgentHub node installer for Windows. The whole "add a machine" flow is:
-#   irm https://<your-domain>/install.ps1 | iex
+#   irm https://<your-domain>/i | iex
 # then open the printed link, log in and click 连接. The site fills in
 # __AGENTHUB_ORIGIN__ when serving this file; $env:USER_TOKEN / TEAM_ID /
 # NODE_ID remain available for unattended installs and repair.
 # Missing Node.js, Git, and Claude Code are installed into the current user's
 # profile automatically. Administrator privileges and a package manager are not
 # required. Relay credentials still come from the owning user's AgentHub settings.
+
+# `irm | iex` runs a script in the caller's own scope, so without this block
+# the preferences and helper functions below would stay behind in the
+# user's console after the install — and a later typo there would abort
+# under 'Stop'. The child scope is what lets the board's command be the
+# plain `irm | iex` instead of carrying its own scriptblock wrapper. (Body
+# left unindented to keep it readable in diffs.)
+& {
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
@@ -260,3 +268,4 @@ $WindowsPowerShell = Find-Application @('powershell.exe')
 & $WindowsPowerShell -NoProfile -ExecutionPolicy Bypass -File 'deploy\setup-node.ps1' $env:NODE_ID
 if ($LASTEXITCODE -ne 0) { Fail "setup-node.ps1 exited with code $LASTEXITCODE" }
 Log 'AgentHub node installation completed successfully.'
+}

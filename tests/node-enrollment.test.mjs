@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import {
   buildNodeInstallCommand,
   buildNodeInstallPrompt,
@@ -8,6 +9,7 @@ import {
   nodeProjectLabels,
   nodeRepairCommands,
 } from '../packages/web/src/node-enrollment.js';
+import { installerAsset } from '../packages/worker/src/node-auth.mjs';
 
 const nodes = [
   { id: 'gpu31', name: 'A100 训练机', labels: '["linux","a100"]', teamIds: ['team-a', 'missing-team'] },
@@ -27,15 +29,15 @@ test('node enrollment: presentation helpers have honest legacy fallbacks', () =>
 test('node enrollment: add and repair flows share one credential-free command builder', () => {
   assert.equal(
     buildNodeInstallCommand({ os: 'unix', origin: 'https://agenthub.win' }),
-    'curl -fsSL https://agenthub.win/install.sh | bash',
+    'curl -fsSL https://agenthub.win/i | bash',
   );
   assert.equal(
     buildNodeInstallCommand({ os: 'unix', origin: 'https://agenthub.win', nodeId: "gp'u31" }),
-    "curl -fsSL https://agenthub.win/install.sh | NODE_ID='gp'\\''u31' bash",
+    "curl -fsSL https://agenthub.win/i | NODE_ID='gp'\\''u31' bash",
   );
   assert.equal(
     buildNodeInstallCommand({ os: 'windows', origin: 'https://agenthub.win', nodeId: 'gpu31' }),
-    "$env:NODE_ID='gpu31'; Write-Host '[install] downloading AgentHub bootstrap...'; $agenthubInstaller = irm https://agenthub.win/install.ps1 -TimeoutSec 60; & ([scriptblock]::Create($agenthubInstaller))",
+    "$env:NODE_ID='gpu31'; irm https://agenthub.win/i | iex",
   );
 });
 
@@ -50,12 +52,26 @@ test('node enrollment: neither the command nor the AI prompt carries an account 
   }
 });
 
-test('node enrollment: Windows one-liner gives immediate progress and bounds bootstrap download time', () => {
-  const command = buildNodeInstallCommand({ os: 'windows', origin: 'https://agenthub.win' });
-  assert.match(command, /Write-Host '\[install\] downloading AgentHub bootstrap\.\.\.'/);
-  assert.match(command, /irm https:\/\/agenthub\.win\/install\.ps1 -TimeoutSec 60/);
-  assert.match(command, /\[scriptblock\]::Create\(\$agenthubInstaller\)/);
-  assert.doesNotMatch(command, /\| iex/);
+test('node enrollment: one short URL serves the installer each OS asks for', () => {
+  assert.equal(buildNodeInstallCommand({ os: 'windows', origin: 'https://agenthub.win' }), 'irm https://agenthub.win/i | iex');
+  // What Invoke-RestMethod actually sends on Windows PowerShell 5.1 and PowerShell 7.
+  assert.equal(installerAsset('/i', 'Mozilla/5.0 (Windows NT; Windows NT 10.0; zh-CN) WindowsPowerShell/5.1.19041.4648'), '/install.ps1');
+  assert.equal(installerAsset('/i', 'Mozilla/5.0 (Windows NT 10.0; Microsoft Windows 10.0.22631; zh-CN) PowerShell/7.4.6'), '/install.ps1');
+  for (const ua of ['curl/8.5.0', 'Wget/1.21.4', 'Mozilla/5.0 (Macintosh) Safari/605.1.15', '']) {
+    assert.equal(installerAsset('/i', ua), '/install.sh', ua);
+  }
+  // Already-pasted commands keep working, whoever asks.
+  assert.equal(installerAsset('/install.ps1', 'curl/8.5.0'), '/install.ps1');
+  assert.equal(installerAsset('/install.sh', 'PowerShell/7.4.6'), '/install.sh');
+  assert.equal(installerAsset('/index.html', 'curl/8.5.0'), null);
+});
+
+test('Windows installer runs in its own scope, so `irm | iex` leaves the console untouched', () => {
+  const installer = fs.readFileSync(new URL('../packages/web/public/install.ps1', import.meta.url), 'utf8');
+  const code = installer.split('\n').filter(line => !/^\s*(#|$)/.test(line));
+  assert.equal(code[0], '& {', 'nothing runs before the scope opens');
+  assert.equal(code.at(-1), '}');
+  assert.ok(code.indexOf("$ErrorActionPreference = 'Stop'") > 0);
 });
 
 test('node repair: every Windows instruction is directly executable in PowerShell', () => {

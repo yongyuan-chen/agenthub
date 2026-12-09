@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # AgentHub node installer — the whole "add a machine" flow is:
-#   curl -fsSL https://<your-domain>/install.sh | bash
+#   curl -fsSL https://<your-domain>/i | bash
 # It installs whatever's missing, then prints a link; open it, log in, click
 # 连接, and this machine is a node on your board (Tailscale-style). No secret
 # is ever in the command: the node token is generated here and only its hash

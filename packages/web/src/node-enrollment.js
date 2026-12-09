@@ -22,11 +22,15 @@ export function nodeProjectLabels(node, teamNames = new Map()) {
 // account is chosen by whoever opens it (see node-auth.mjs). That's what lets
 // this be the same command for everyone — and safe to paste anywhere.
 // nodeId is the repair flow's "re-enroll this exact node" hint.
+// Both use /i, which the worker answers with install.ps1 or install.sh
+// depending on whether PowerShell is asking (node-auth.mjs's
+// installerAsset). install.ps1 isolates its own scope, so plain `irm | iex`
+// is safe to paste into a console the user keeps using.
 export function buildNodeInstallCommand({ os, origin, nodeId = '' }) {
   if (os === 'windows') {
-    return `${nodeId ? `$env:NODE_ID='${nodeId}'; ` : ''}Write-Host '[install] downloading AgentHub bootstrap...'; $agenthubInstaller = irm ${origin}/install.ps1 -TimeoutSec 60; & ([scriptblock]::Create($agenthubInstaller))`;
+    return `${nodeId ? `$env:NODE_ID='${nodeId}'; ` : ''}irm ${origin}/i | iex`;
   }
-  return `curl -fsSL ${origin}/install.sh | ${nodeId ? `NODE_ID=${shQuote(nodeId)} ` : ''}bash`;
+  return `curl -fsSL ${origin}/i | ${nodeId ? `NODE_ID=${shQuote(nodeId)} ` : ''}bash`;
 }
 
 // The one-liner is the happy path, but it can still fail on a machine with an

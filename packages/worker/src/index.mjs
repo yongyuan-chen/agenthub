@@ -75,12 +75,13 @@ export default {
 
     // The installers are static assets, but the one-liner shouldn't have to
     // tell them where they came from — fill in this site's origin so
-    // `curl -fsSL <site>/install.sh | bash` is the whole command.
-    if ((pathname === '/install.sh' || pathname === '/install.ps1') && request.method === 'GET') {
-      const asset = await env.ASSETS.fetch(request);
+    // `curl -fsSL <site>/i | bash` is the whole command.
+    const installer = request.method === 'GET' && nodeAuth.installerAsset(pathname, request.headers.get('user-agent') || '');
+    if (installer) {
+      const asset = await env.ASSETS.fetch(new URL(installer, url.origin));
       if (!asset.ok) return asset;
       const text = (await asset.text()).replaceAll('__AGENTHUB_ORIGIN__', url.origin);
-      return new Response(text, { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-cache' } });
+      return new Response(text, { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-cache', vary: 'user-agent' } });
     }
 
     if (pathname === '/api/vapid') {

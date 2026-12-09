@@ -15,6 +15,18 @@
 // a Tailscale login link.
 const q = (db, sql, ...params) => db.prepare(sql).bind(...params);
 
+// Which installer a GET is asking for, or null for any other path. /i is the
+// short form the board shows: one URL for every OS, picked by who is asking —
+// PowerShell's Invoke-RestMethod/Invoke-WebRequest always name themselves in
+// the User-Agent (WindowsPowerShell/5.1, PowerShell/7.x); everything else
+// (curl, wget, a browser) gets the shell script. The explicit names stay for
+// commands already pasted into docs and chats.
+export function installerAsset(pathname, userAgent = '') {
+  if (pathname === '/install.sh' || pathname === '/install.ps1') return pathname;
+  if (pathname === '/i') return /PowerShell/i.test(userAgent) ? '/install.ps1' : '/install.sh';
+  return null;
+}
+
 const REQUEST_TTL_MS = 15 * 60 * 1000;
 // No 0/O/1/I/L/U — the code may get read off one screen and typed into another.
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTVWXYZ23456789';

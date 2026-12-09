@@ -59,8 +59,8 @@ phone / browser ──HTTPS/WS──► Cloudflare Worker (board + API + push)
 
 1. Create an account.
 2. On each machine you want agents working on, run
-   `curl -fsSL https://agenthub.win/install.sh | bash` (Windows: the PowerShell line from
-   **Add node** in the UI). It prints a link — open it, log in, click **连接**. Done.
+   `curl -fsSL https://agenthub.win/i | bash` (Windows PowerShell:
+   `irm https://agenthub.win/i | iex`). It prints a link — open it, log in, click **连接**. Done.
 3. **Settings → Models**: save your Anthropic-compatible relay base URL and key. It syncs
    out to every node from there.
 4. Add the site to your phone's home screen so approval pushes arrive.
@@ -144,8 +144,8 @@ The script prints your site URL and a generated admin password when it finishes.
 save your API relay under **Settings → Models** (it syncs to every node from then on), and
 add the site to your home screen so push notifications work.
 
-**Adding another machine** — run `curl -fsSL https://<your-domain>/install.sh | bash` on
-it, open the link it prints and click **连接**. The command carries no secret; no relay
+**Adding another machine** — run `curl -fsSL https://<your-domain>/i | bash` (Windows:
+`irm https://<your-domain>/i | iex`) on it, open the link it prints and click **连接**. The command carries no secret; no relay
 config needed either, it syncs over.
 
 ---
