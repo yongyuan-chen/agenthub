@@ -29,16 +29,36 @@ function encodeAtSize(bitmap, width, height, outputType, quality) {
   return new Promise(resolve => canvas.toBlob(resolve, outputType, quality));
 }
 
+// iPhone photos are HEIC, which only Safari decodes natively — Chrome, Edge
+// and Firefox (including the AgentHub desktop app, a Chrome app) refuse it.
+// On Windows the browser often doesn't even know the type and reports '', so
+// the file name counts too.
+export function looksLikeHeic(file) {
+  return /^image\/hei[cf](-sequence)?$/i.test(file?.type || '') || /\.hei[cf]$/i.test(file?.name || '');
+}
+
+// The HEIC decoder (libheif in WebAssembly, ~800KB gzipped) is its own chunk,
+// fetched only the first time a browser that can't open HEIC meets one.
+async function decodeImage(file) {
+  try {
+    return await createImageBitmap(file);
+  } catch (e) {
+    if (!looksLikeHeic(file)) throw e;
+    const { heicTo } = await import('heic-to');
+    return heicTo({ blob: file, type: 'bitmap' });
+  }
+}
+
 // Re-encodes through a canvas until the blob is a type the cloud accepts and
 // fits under budgetBytes: lowers quality first, then the longest edge.
 // Anything that isn't JPEG/WEBP goes out as JPEG — that covers formats the
-// cloud refuses (GIF, BMP, HEIC/AVIF where the browser decodes them) and
+// cloud refuses (GIF, BMP, AVIF, HEIC — see decodeImage) and
 // oversized PNGs. A PNG has no quality knob, so shrinking it to fit meant
 // cutting a retina screenshot down to a fraction of its size until the text
 // was unreadable, or giving up. Returns null if it still doesn't fit at the
 // floor; throws if the browser can't decode the file at all.
 async function encodeToFit(file, budgetBytes) {
-  const bitmap = await createImageBitmap(file);
+  const bitmap = await decodeImage(file);
   let width = bitmap.width;
   let height = bitmap.height;
   let outputType = file.type === 'image/webp' || file.type === 'image/jpeg' ? file.type : 'image/jpeg';

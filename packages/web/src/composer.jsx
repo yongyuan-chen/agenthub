@@ -4,7 +4,7 @@
 // because the draft composer used to have none of this — attaching a picture
 // worked in every conversation except the one you were starting.
 import React, { useEffect, useRef, useState } from 'react';
-import { addAttachment, revoke } from './attachments.js';
+import { addAttachment, revoke, looksLikeHeic } from './attachments.js';
 import { MAX_IMAGES_PER_MESSAGE } from '../../shared/protocol.mjs';
 
 // resetKey: switching to another task/pane drops whatever was staged and
@@ -18,7 +18,7 @@ export function useAttachments(resetKey, onError) {
   useEffect(() => () => ref.current.forEach(revoke), [resetKey]);
 
   const addFiles = async (fileList) => {
-    const files = [...fileList].filter(f => f.type.startsWith('image/'));
+    const files = [...fileList].filter(f => f.type.startsWith('image/') || looksLikeHeic(f));
     if (!files.length) return;
     const room = MAX_IMAGES_PER_MESSAGE - ref.current.length;
     if (room <= 0) { onError?.(`最多同时附加 ${MAX_IMAGES_PER_MESSAGE} 张图片`); return; }
@@ -80,7 +80,7 @@ export function AttachButton({ onFiles, disabled }) {
   return (
     <>
       <input
-        type="file" accept="image/*" multiple ref={inputRef} style={{ display: 'none' }}
+        type="file" accept="image/*,.heic,.heif" multiple ref={inputRef} style={{ display: 'none' }}
         onChange={e => { onFiles(e.target.files); e.target.value = ''; }}
       />
       <button
