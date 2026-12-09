@@ -24,6 +24,10 @@ export function useAttachments(resetKey, onError) {
     if (room <= 0) { onError?.(`最多同时附加 ${MAX_IMAGES_PER_MESSAGE} 张图片`); return; }
     const results = await Promise.all(files.slice(0, room).map(f => addAttachment(f)));
     setAttachments(prev => [...prev, ...results]);
+    // The thumbnail only shows ⚠️ (the reason is in its hover title, which a
+    // phone never shows), and 发送 stays disabled — so say why, out loud.
+    const failed = results.filter(r => r.error);
+    if (failed.length) onError?.(failed.map(r => `${r.name || '图片'}:${r.error}`).join(';'));
   };
 
   const removeAttachment = (id) => {

@@ -11,7 +11,7 @@ import { MAX_IMAGES_PER_MESSAGE, MAX_ATTACHMENT_TOTAL_RAW_BYTES, ALLOWED_IMAGE_M
 const PER_IMAGE_BUDGET_BYTES = Math.floor(MAX_ATTACHMENT_TOTAL_RAW_BYTES / MAX_IMAGES_PER_MESSAGE);
 const MIN_DIMENSION = 200;
 const QUALITY_FLOOR = 0.5;
-const MAX_ITERATIONS = 8;
+const MAX_ITERATIONS = 12;
 
 let nextId = 1;
 
@@ -19,24 +19,39 @@ function encodeAtSize(bitmap, width, height, outputType, quality) {
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
-  canvas.getContext('2d').drawImage(bitmap, 0, 0, width, height);
+  const ctx = canvas.getContext('2d');
+  // JPEG has no alpha: a transparent screenshot would otherwise come out black.
+  if (outputType === 'image/jpeg') {
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, width, height);
+  }
+  ctx.drawImage(bitmap, 0, 0, width, height);
   return new Promise(resolve => canvas.toBlob(resolve, outputType, quality));
 }
 
-// Iteratively reduces JPEG/WEBP quality, then (or for PNG, which has no
-// quality knob) the longest-edge dimension, until the encoded blob fits
-// under budgetBytes. Returns null if it still doesn't fit at the floor.
-async function downscaleToFit(file, budgetBytes) {
+// Re-encodes through a canvas until the blob is a type the cloud accepts and
+// fits under budgetBytes: lowers quality first, then the longest edge.
+// Anything that isn't JPEG/WEBP goes out as JPEG — that covers formats the
+// cloud refuses (GIF, BMP, HEIC/AVIF where the browser decodes them) and
+// oversized PNGs. A PNG has no quality knob, so shrinking it to fit meant
+// cutting a retina screenshot down to a fraction of its size until the text
+// was unreadable, or giving up. Returns null if it still doesn't fit at the
+// floor; throws if the browser can't decode the file at all.
+async function encodeToFit(file, budgetBytes) {
   const bitmap = await createImageBitmap(file);
   let width = bitmap.width;
   let height = bitmap.height;
-  const canQuality = file.type !== 'image/png';
+  let outputType = file.type === 'image/webp' || file.type === 'image/jpeg' ? file.type : 'image/jpeg';
   let quality = 0.85;
-  let blob = null;
   for (let i = 0; i < MAX_ITERATIONS; i++) {
-    blob = await encodeAtSize(bitmap, width, height, file.type, canQuality ? quality : undefined);
-    if (blob && blob.size <= budgetBytes) return blob;
-    if (canQuality && quality > QUALITY_FLOOR) {
+    const blob = await encodeAtSize(bitmap, width, height, outputType, quality);
+    // Safari can't encode WEBP and silently hands back a PNG instead.
+    if (blob && blob.type !== outputType && outputType !== 'image/jpeg') {
+      outputType = 'image/jpeg';
+      continue;
+    }
+    if (blob && blob.size <= budgetBytes && ALLOWED_IMAGE_MIME_TYPES.includes(blob.type)) return blob;
+    if (quality > QUALITY_FLOOR) {
       quality = Math.max(QUALITY_FLOOR, quality - 0.15);
     } else if (width > MIN_DIMENSION && height > MIN_DIMENSION) {
       width = Math.round(width * 0.8);
@@ -59,15 +74,17 @@ function blobToBase64(blob) {
 
 // Returns {id, mediaType, data (base64, no data: prefix), previewUrl,
 // sizeBytes, name} on success, or {id, name, error} if the file can't be
-// used (wrong type, or too large even after downscaling to the floor).
+// used (the browser can't decode it, or it's too large even after
+// re-encoding down to the floor).
 export async function addAttachment(file) {
   const id = `att-${nextId++}`;
-  if (!ALLOWED_IMAGE_MIME_TYPES.includes(file.type)) {
-    return { id, name: file.name, error: `不支持的图片格式:${file.type || '未知'}` };
-  }
   let blob = file;
-  if (file.size > PER_IMAGE_BUDGET_BYTES) {
-    blob = await downscaleToFit(file, PER_IMAGE_BUDGET_BYTES);
+  if (!ALLOWED_IMAGE_MIME_TYPES.includes(file.type) || file.size > PER_IMAGE_BUDGET_BYTES) {
+    try {
+      blob = await encodeToFit(file, PER_IMAGE_BUDGET_BYTES);
+    } catch {
+      return { id, name: file.name, error: `浏览器无法读取这种图片(${file.type || '未知格式'}),请截图或另存为 PNG/JPG 后再试` };
+    }
     if (!blob) return { id, name: file.name, error: '图片过大,无法压缩到可发送大小' };
   }
   try {
