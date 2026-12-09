@@ -22,7 +22,12 @@ test('Windows installer verifies portable archives and has reachable mirror fall
   assert.match(installer, /\$Asset\.browser_download_url/);
   assert.match(installer, /registry\.npmjs\.org/);
   assert.match(installer, /registry\.npmmirror\.com/);
-  assert.match(installer, /-TimeoutSec \$TimeoutSec/);
+  // A download that trickles never trips Invoke-WebRequest's -TimeoutSec;
+  // the streamed download gives up on a stall and moves on when too slow.
+  assert.match(installer, /ReadWriteTimeout = \$StallSec \* 1000/);
+  assert.match(installer, /registry\.npmmirror\.com\/-\/binary\/node\/\$Version\/\$FileName" \$ZipPath 200KB/);
+  assert.match(installer, /nodejs\.org\/dist\/latest-v22\.x\/\$FileName" \$ZipPath\n/);
+  assert.doesNotMatch(installer, /-OutFile/);
 });
 
 test('Windows scheduled task supports Claude-only or Codex-only nodes and preserves dependency paths', () => {

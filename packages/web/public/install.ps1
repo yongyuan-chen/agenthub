@@ -28,12 +28,61 @@ function Fail([string]$Message) {
   throw "[install] ERROR: $Message"
 }
 
-function Download-File([string]$Uri, [string]$OutFile, [int]$TimeoutSec = 180) {
+# Invoke-WebRequest's -TimeoutSec only covers waiting for the response to
+# start: once bytes trickle in it never gives up, and with progress output off
+# the console just sits there. Found live — nodejs.org served a Node ZIP to a
+# machine in China at ~3 KB/s and the install hung for half an hour on
+# "downloading ...". So this streams the file itself: it reports progress,
+# gives up when nothing arrives for $StallSec, and — when the caller has
+# another source to try — when it is slower than $MinBytesPerSec.
+function Download-File([string]$Uri, [string]$OutFile, [int]$MinBytesPerSec = 0, [int]$StallSec = 30) {
   Log "downloading $Uri"
-  Invoke-WebRequest -UseBasicParsing -Uri $Uri -OutFile $OutFile -TimeoutSec $TimeoutSec
+  $Request = [System.Net.HttpWebRequest]::Create($Uri)
+  $Request.UserAgent = 'AgentHub-Installer/1.0'
+  $Request.Timeout = $StallSec * 1000
+  $Request.ReadWriteTimeout = $StallSec * 1000
+  $Response = $Request.GetResponse()
+  try {
+    $Total = $Response.ContentLength
+    $In = $Response.GetResponseStream()
+    $Out = [System.IO.File]::Create($OutFile)
+    try {
+      $Buffer = New-Object byte[] 65536
+      $Done = 0
+      $NextReport = 10MB
+      $Clock = [System.Diagnostics.Stopwatch]::StartNew()
+      while (($Read = $In.Read($Buffer, 0, $Buffer.Length)) -gt 0) {
+        $Out.Write($Buffer, 0, $Read)
+        $Done += $Read
+        $Seconds = $Clock.Elapsed.TotalSeconds
+        if ($MinBytesPerSec -gt 0 -and $Seconds -gt 15 -and $Done / $Seconds -lt $MinBytesPerSec) {
+          Fail ("too slow ({0:N0} KB/s) from $Uri" -f ($Done / $Seconds / 1KB))
+        }
+        if ($Done -ge $NextReport) {
+          $Of = if ($Total -gt 0) { ' / {0:N0} MB' -f ($Total / 1MB) } else { '' }
+          Log ('  {0:N0} MB{1} ({2:N1} MB/s)' -f ($Done / 1MB), $Of, ($Done / 1MB / [Math]::Max($Seconds, 0.001)))
+          $NextReport += 10MB
+        }
+      }
+    } finally {
+      $Out.Dispose()
+      $In.Dispose()
+    }
+  } finally {
+    $Response.Dispose()
+  }
   if (-not (Test-Path $OutFile) -or (Get-Item $OutFile).Length -eq 0) {
     Fail "download returned an empty file: $Uri"
   }
+}
+
+# Expand-Archive is a module function, so it ignores this script's
+# $ProgressPreference and draws a progress bar per file — which makes it many
+# times slower on Windows PowerShell 5.1, and throws outright in a console
+# that can't draw one (e.g. over ssh). The .NET call does the same job.
+function Expand-Zip([string]$Path, [string]$Destination) {
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  [System.IO.Compression.ZipFile]::ExtractToDirectory($Path, $Destination)
 }
 
 function Assert-Sha256([string]$Path, [string]$Expected) {
@@ -94,21 +143,32 @@ function Test-NodeVersion([string]$NodePath) {
 function Install-PortableNode([string]$Architecture, [string]$NodeDirectory) {
   Log 'Node.js >= 22.5 not found; installing the official portable Node.js v22 runtime (no administrator privileges required)...'
   $ChecksumUri = 'https://nodejs.org/dist/latest-v22.x/SHASUMS256.txt'
-  $ChecksumText = (Invoke-WebRequest -UseBasicParsing -Uri $ChecksumUri).Content
+  $ChecksumText = (Invoke-WebRequest -UseBasicParsing -Uri $ChecksumUri -TimeoutSec 60).Content
   $AssetPattern = "^([a-f0-9]{64})\s+(node-v22\.[0-9.]+-win-$Architecture\.zip)\s*$"
   $AssetLine = @($ChecksumText -split "`n" | Where-Object { $_.Trim() -match $AssetPattern } | Select-Object -First 1)
   if (-not $AssetLine) { Fail "could not find a win-$Architecture Node.js v22 ZIP in $ChecksumUri" }
   $Match = [regex]::Match($AssetLine[0].Trim(), $AssetPattern)
   $ExpectedHash = $Match.Groups[1].Value
   $FileName = $Match.Groups[2].Value
+  $Version = [regex]::Match($FileName, '^node-(v[0-9.]+)-').Groups[1].Value
   $ZipPath = Join-Path $env:TEMP "agenthub-$([guid]::NewGuid())-$FileName"
   $StagePath = Join-Path $env:TEMP "agenthub-node-$([guid]::NewGuid())"
 
   try {
-    Download-File "https://nodejs.org/dist/latest-v22.x/$FileName" $ZipPath
-    Assert-Sha256 $ZipPath $ExpectedHash
+    # The mirror first, checked against the official SHASUMS above: nodejs.org
+    # can crawl in mainland China (seen at ~3 KB/s), npmmirror serves the same
+    # file in seconds. Anything slower than 200 KB/s moves on to nodejs.org.
+    try {
+      Download-File "https://registry.npmmirror.com/-/binary/node/$Version/$FileName" $ZipPath 200KB
+      Assert-Sha256 $ZipPath $ExpectedHash
+    } catch {
+      Write-Warning "Node.js mirror download failed or did not match the official SHA-256; retrying from nodejs.org: $($_.Exception.Message)"
+      Remove-Item -Force $ZipPath -ErrorAction SilentlyContinue
+      Download-File "https://nodejs.org/dist/latest-v22.x/$FileName" $ZipPath
+      Assert-Sha256 $ZipPath $ExpectedHash
+    }
     New-Item -ItemType Directory -Force -Path $StagePath | Out-Null
-    Expand-Archive -Path $ZipPath -DestinationPath $StagePath -Force
+    Expand-Zip $ZipPath $StagePath
     $Extracted = Get-ChildItem -Path $StagePath -Directory | Select-Object -First 1
     if (-not $Extracted -or -not (Test-Path (Join-Path $Extracted.FullName 'node.exe'))) {
       Fail 'downloaded Node.js ZIP did not contain node.exe'
@@ -154,17 +214,17 @@ function Install-PortableGit([string]$Architecture, [string]$GitDirectory) {
   $MirrorUri = "https://registry.npmmirror.com/-/binary/git-for-windows/$($Release.tag_name)/$($Asset.name)"
   try {
     try {
-      Download-File $MirrorUri $ZipPath 180
+      Download-File $MirrorUri $ZipPath 200KB
       Assert-Sha256 $ZipPath $ExpectedHash
     } catch {
       Write-Warning "MinGit mirror download failed or did not match the official SHA-256; retrying from GitHub: $($_.Exception.Message)"
       Remove-Item -Force $ZipPath -ErrorAction SilentlyContinue
-      Download-File $Asset.browser_download_url $ZipPath 180
+      Download-File $Asset.browser_download_url $ZipPath
       Assert-Sha256 $ZipPath $ExpectedHash
     }
     Remove-Item -Recurse -Force $GitDirectory -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Force -Path $GitDirectory | Out-Null
-    Expand-Archive -Path $ZipPath -DestinationPath $GitDirectory -Force
+    Expand-Zip $ZipPath $GitDirectory
   } finally {
     Remove-Item -Force $ZipPath -ErrorAction SilentlyContinue
   }
@@ -190,12 +250,15 @@ function Install-ClaudeCode {
     '--fetch-retry-mintimeout=1000', '--fetch-retry-maxtimeout=5000'
   )
 
-  Log 'downloading Claude Code from the npm official registry...'
-  & $NpmBin @CommonArgs '--registry=https://registry.npmjs.org'
+  # npmmirror first, same order as Node and Git above: from mainland China the
+  # official registry can take its full fetch timeout to fail, and the mirror
+  # keeps @latest in sync within minutes.
+  Log 'downloading Claude Code through npmmirror...'
+  & $NpmBin @CommonArgs '--registry=https://registry.npmmirror.com'
   if ($LASTEXITCODE -ne 0) {
-    Write-Warning "npm official registry install failed with code $LASTEXITCODE; retrying through npmmirror"
+    Write-Warning "npmmirror install failed with code $LASTEXITCODE; retrying from the npm official registry"
     Remove-Item -Recurse -Force (Join-Path $ClaudePrefix 'node_modules') -ErrorAction SilentlyContinue
-    & $NpmBin @CommonArgs '--registry=https://registry.npmmirror.com'
+    & $NpmBin @CommonArgs '--registry=https://registry.npmjs.org'
     if ($LASTEXITCODE -ne 0) { Fail "Claude Code npm installation failed with code $LASTEXITCODE on both registries" }
   }
 
