@@ -150,10 +150,20 @@ try { schtasks /end /tn AgentHubExecutor 2>$null | Out-Null } catch { }
 # trigger is AtLogOn, it just stayed dead until the next login. Using the
 # ScheduledTasks module instead so ExecutionTimeLimit can be set to 0
 # (no limit), letting the loop run indefinitely between logons.
+#
+# The trigger and principal name this user explicitly. A bare -AtLogOn means
+# "at any user's logon", which only an administrator may register — found
+# live: a standard Windows account got 0x80070005 (access denied) right after
+# clicking 连接, leaving a node that never came online. The executor only ever
+# needs this user's own rights anyway. The name comes from the logon token:
+# $env:USERDOMAIN isn't always the machine name for a local account (it reads
+# WORKGROUP over ssh), and a name that doesn't resolve fails with 0x80070534.
+$Me = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
 $Action = New-ScheduledTaskAction -Execute $WrapperPath
-$Trigger = New-ScheduledTaskTrigger -AtLogOn
+$Trigger = New-ScheduledTaskTrigger -AtLogOn -User $Me
+$Principal = New-ScheduledTaskPrincipal -UserId $Me -LogonType Interactive -RunLevel Limited
 $Settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-Register-ScheduledTask -TaskName AgentHubExecutor -Action $Action -Trigger $Trigger -Settings $Settings -Force | Out-Null
+Register-ScheduledTask -TaskName AgentHubExecutor -Action $Action -Trigger $Trigger -Principal $Principal -Settings $Settings -Force | Out-Null
 schtasks /run /tn AgentHubExecutor | Out-Null
 
 Write-Host "[node] done. node '$NodeId' should appear online on the board shortly."

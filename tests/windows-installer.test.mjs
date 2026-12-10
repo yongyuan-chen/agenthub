@@ -30,6 +30,16 @@ test('Windows installer verifies portable archives and has reachable mirror fall
   assert.doesNotMatch(installer, /-OutFile/);
 });
 
+test('Windows scheduled task can be registered by a standard (non-admin) user', () => {
+  // A bare -AtLogOn ("any user's logon") needs administrator rights: 0x80070005.
+  assert.doesNotMatch(setup, /New-ScheduledTaskTrigger -AtLogOn\s*$/m);
+  assert.match(setup, /New-ScheduledTaskTrigger -AtLogOn -User \$Me/);
+  assert.match(setup, /New-ScheduledTaskPrincipal -UserId \$Me -LogonType Interactive -RunLevel Limited/);
+  assert.match(setup, /Register-ScheduledTask [^\n]*-Principal \$Principal/);
+  // $env:USERDOMAIN reads WORKGROUP over ssh, which doesn't resolve (0x80070534).
+  assert.match(setup, /\$Me = \[System\.Security\.Principal\.WindowsIdentity\]::GetCurrent\(\)\.Name/);
+});
+
 test('Windows scheduled task supports Claude-only or Codex-only nodes and preserves dependency paths', () => {
   assert.match(setup, /claudeBin\s+=\s+\$ClaudeBin/);
   assert.match(setup, /codexBin\s+=\s+\$CodexBin/);
