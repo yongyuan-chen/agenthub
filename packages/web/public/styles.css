@@ -190,6 +190,22 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline: non
    unbounded tab list used to push the conversation list out of the sidebar. */
 .team-switcher { flex-wrap: wrap; flex: 1; min-width: 0; max-height: 112px; overflow-y: auto; scrollbar-width: thin; }
 button.team-switcher-ctl { flex-shrink: 0; white-space: nowrap; }
+.team-switcher-ctls { display: flex; gap: 2px; flex-shrink: 0; }
+/* Desktop: ⚙ / + 项目 move to a line of their own above the tabs. Pinned
+   beside the strip (which a phone's one sideways row needs) they left the
+   tabs 155px of a 278px sidebar — one project per row, 5 of 20 visible
+   behind a 112px scroll box. Full width and tighter tabs show 20 projects
+   whole on a 768px-tall screen. When the window is shorter it's the tab
+   strip that gives way (down to ~2 rows, then it scrolls), not the
+   conversation list's min-height nor the footer. */
+@media (min-width: 721px) {
+  /* Shrinks ~100x faster than the footer (which may still give way last). */
+  .team-switcher-row { flex-direction: column; align-items: stretch; min-height: 84px; flex-shrink: 100; }
+  .team-switcher-ctls { order: -1; align-self: flex-end; }
+  .team-switcher-ctls button.team-switcher-ctl { padding: 2px 8px; font-size: 12.5px; }
+  .team-switcher-row > .team-switcher { flex: 0 1 auto; min-height: 0; max-height: 34vh; gap: 2px; }
+  .tabs.team-switcher button { padding: 3px 8px; font-size: 13.5px; }
+}
 .brand {
   font-weight: 700; font-size: 16px; padding: 2px 6px 2px; color: var(--ink);
   display: flex; align-items: center; gap: 9px; letter-spacing: -.01em;

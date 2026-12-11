@@ -105,11 +105,14 @@ function TeamSwitcher({ onSwitchTeam, onManageMembers, onCreateProject }) {
         >{t.name}{t.kind === 'multi' && <span className="kind-badge">多</span>}{dot(t.id)}{running(t.id)}</button>
       ))}
     </nav>
-      {/* Outside the scrolling strip, so they never scroll away with it. */}
-      {activeTeam?.role === 'owner' && (
-        <button type="button" className="ghost team-switcher-ctl" title="管理项目成员" onClick={() => onManageMembers(activeTeam)}>⚙</button>
-      )}
-      <button type="button" className="ghost team-switcher-ctl" title="新建项目" onClick={onCreateProject}>+ 项目</button>
+      {/* Outside the scrolling strip, so they never scroll away with it:
+          beside it on a phone, on a line above it on desktop (styles.css). */}
+      <div className="team-switcher-ctls">
+        {activeTeam?.role === 'owner' && (
+          <button type="button" className="ghost team-switcher-ctl" title="管理项目成员" onClick={() => onManageMembers(activeTeam)}>⚙</button>
+        )}
+        <button type="button" className="ghost team-switcher-ctl" title="新建项目" onClick={onCreateProject}>+ 项目</button>
+      </div>
     </div>
   );
 }
