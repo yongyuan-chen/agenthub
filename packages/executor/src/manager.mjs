@@ -638,8 +638,15 @@ export class SessionManager {
           const live = this.sessions.get(taskId);
           if (live) {
             live.runningSubagents ??= new Set();
-            if (msg.subtype === 'task_notification') live.runningSubagents.delete(msg.tool_use_id);
-            else live.runningSubagents.add(msg.tool_use_id);
+            if (msg.subtype === 'task_notification') {
+              // Ending something this process never saw start: background
+              // work the *previous* CLI process left behind (killed by a
+              // restart). On --resume the CLI reports those first and settles
+              // that report as its own 0-turn result, *before* it even looks
+              // at the message we just sent — see the 'result' case.
+              if (!live.runningSubagents.has(msg.tool_use_id)) live.orphanNotice = true;
+              live.runningSubagents.delete(msg.tool_use_id);
+            } else live.runningSubagents.add(msg.tool_use_id);
           }
         } else if (msg.subtype === 'compacted') {
           // History was just summarized away, so the stored context estimate
@@ -708,6 +715,18 @@ export class SessionManager {
         // total_cost_usd is cumulative per CLI process; add only the delta.
         // A negative delta means a fresh process (counter reset) — take it whole.
         const session = this.sessions.get(taskId);
+        // The 0-turn result the CLI settles its "background tasks from the
+        // previous session were stopped" report with (see orphanNotice) is
+        // not the end of anything we sent — the real turn follows right
+        // after. Found live: treating it as the end settled the task and,
+        // for a real_config_dir task, killed the CLI before it ever read
+        // the user's message ("发消息没响应了"). Its cost, if any, lands in
+        // the next result's delta.
+        if (session?.orphanNotice && msg.num_turns === 0 && !msg.is_error) {
+          session.orphanNotice = false;
+          break;
+        }
+        if (session) session.orphanNotice = false;
         // A dispatch's task_started follows its tool_use immediately, so any
         // still unmatched when the turn ends never will be.
         for (const [id, note] of this._pendingDispatches ?? []) if (note.taskId === taskId) this._pendingDispatches.delete(id);

@@ -6295,6 +6295,40 @@ test('multiagent: refused with Codex, on a node too old to understand it, and sw
   assert.equal(sw.status, 409);
 });
 
+test('resume after a restart: the 0-turn result for orphaned background tasks does not end the turn', async () => {
+  const cloud = makeCloud();
+  await cloud.db.prepare('INSERT INTO nodes (id, token_hash, owner_user_id, created_at) VALUES (?, ?, ?, ?)')
+    .bind('mac-orphan', await sha256Hex('tok-mac-orphan'), 'user-test', Date.now()).run();
+  const statuses = [];
+  const exec = makeExecutor(cloud, 'mac-orphan', async (session, opts) => {
+    await sleep(5);
+    // Exactly what `claude --resume` emits when the previous process died
+    // with a Monitor still out (reproduced against the real CLI).
+    opts.onMessage({ type: 'system', subtype: 'task_notification', tool_use_id: 'toolu_old_monitor', status: 'stopped', summary: "didn't finish before the previous session ended" });
+    opts.onMessage({ type: 'system', subtype: 'init', session_id: session.sessionId });
+    opts.onMessage({ type: 'result', subtype: 'success', total_cost_usd: 0, duration_ms: 25, num_turns: 0, is_error: false });
+    assert.equal(exec.manager.sessions.get(taskId)?.alive, true, 'CLI still alive to read the message');
+    opts.onMessage({ type: 'system', subtype: 'init', session_id: session.sessionId });
+    opts.onMessage({ type: 'assistant', message: { content: [{ type: 'text', text: '继续' }] } });
+    opts.onMessage({ type: 'result', subtype: 'success', total_cost_usd: 0.03, duration_ms: 2000, num_turns: 1, is_error: false });
+    session.busy = false;
+  });
+  const origSetStatus = exec.manager.setStatus.bind(exec.manager);
+  exec.manager.setStatus = (id, status, extra) => { statuses.push(status); return origSetStatus(id, status, extra); };
+  exec.link.start();
+  await until(() => exec.link.connected, 2000, 'link connect');
+  const res = await cloud.api('POST', '/api/tasks', { title: 't', spec: '继续之前的goal', nodeId: 'mac-orphan' });
+  const taskId = res.body.task.id;
+  await until(async () => (await core.getTask(cloud.ctx, taskId))?.status === 'review', 3000, 'settled');
+  assert.equal(statuses.filter(s => s === 'review').length, 1, 'settled once, by the real turn');
+  await until(async () => (await cloud.db.prepare("SELECT COUNT(*) AS n FROM messages WHERE task_id = ? AND role = 'assistant'").bind(taskId).first()).n === 1, 3000, 'reply stored');
+  const results = (await cloud.db.prepare("SELECT content FROM messages WHERE task_id = ? AND role = 'result'").bind(taskId).all()).results;
+  assert.equal(results.length, 1, 'no 🏁 card for the orphan report');
+  assert.equal(JSON.parse(results[0].content).num_turns, 1);
+  exec.manager.shutdown();
+  exec.link.stop();
+});
+
 test('multiagent: a continued subagent keeps its process alive past the idle timeout, and its report turn shows as running', async () => {
   const cloud = makeCloud();
   const { teamCtx } = await seedMultiProject(cloud, 'mac-route');
