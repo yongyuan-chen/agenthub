@@ -449,7 +449,9 @@ function ResultCard({ msg }) {
   const hasCost = Number.isFinite(c.turn_cost_usd) && Number.isFinite(c.total_cost_usd);
   return (
     <div className="result-card">
-      <span>{c.is_error ? '❌' : '🏁'} 本轮结束</span>
+      {c.background > 0 && !c.is_error
+        ? <span title="Monitor / 后台命令 / 后台子代理还没结束,它们有新消息时 Claude 会自动继续,不用你回复">⏳ 后台仍有 {c.background} 个任务在运行,有进展会自动继续</span>
+        : <span>{c.is_error ? '❌' : '🏁'} 本轮结束</span>}
       <span className="muted">
         {fmtDuration(c.duration_ms)} · {c.num_turns} turns
         {hasCost && <> · 本轮 ${c.turn_cost_usd.toFixed(3)} · 累计 ${c.total_cost_usd.toFixed(3)}(参考成本)</>}

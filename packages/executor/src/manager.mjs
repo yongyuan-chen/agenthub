@@ -739,12 +739,22 @@ export class SessionManager {
           // instead of a hardcoded constant.
           if (usage?.contextWindow && session?.caps) session.caps.contextWindow = usage.contextWindow;
         }
+        // Background work (a Monitor, a run_in_background command, a
+        // backgrounded subagent) still out when this turn settles: the CLI
+        // will start another turn on its own as soon as it reports. Found
+        // live: a /goal task watching an experiment log ended a 2-second
+        // turn per log line, and every one of them said 🏁 本轮结束 and
+        // pushed "✅ 待 Review" while the work was far from over. Carried on
+        // the result (the chat labels it as an interim stop) and on the
+        // review status below (the cloud skips the push / unread marker).
+        const background = session?.runningSubagents?.size || 0;
         this.emit(taskId, {
           k: 'msg', role: 'result',
           content: {
             subtype: msg.subtype, duration_ms: msg.duration_ms, num_turns: msg.num_turns,
             ...(reportsCost ? { turn_cost_usd: delta, total_cost_usd: cost } : {}),
             is_error: msg.is_error ?? false,
+            ...(background ? { background } : {}),
           },
         });
         if (reportsCost) this.emit(taskId, { k: 'cost', costUsd: cost });
@@ -804,7 +814,7 @@ export class SessionManager {
             // A turn that completes cleanly resolves any prior failure —
             // otherwise the Info tab keeps showing a stale "最近错误" forever
             // even after the task has been retried/resumed successfully.
-            this.setStatus(taskId, 'review', { clearError: true });
+            this.setStatus(taskId, 'review', { clearError: true, ...(background ? { background } : {}) });
             this._cancelAutoRetry(taskId);
             this._compactRecoveries.delete(taskId);
             this._turnCapContinuations.delete(taskId);

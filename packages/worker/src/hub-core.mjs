@@ -699,9 +699,15 @@ export async function absorbEvent(ctx, nodeId, { taskId, seq, ev }) {
     // Stamped before the broadcast so the update the client renders already
     // carries the new timer origin / unread marker, instead of the frontend
     // briefly showing a running task with no elapsed time.
-    if (prev !== ev.status) await recordActivity(ctx, taskId, prev, ev.status, now);
+    // A turn that settled with background work still out (extra.background,
+    // see the executor's 'result' handler) isn't finished: the agent wakes
+    // itself up again when that work reports. No "待 Review" push and no
+    // unread marker for it — only the turn that settles with nothing left
+    // running gets those.
+    const interim = ev.status === 'review' && extra.background > 0;
+    if (prev !== ev.status && !interim) await recordActivity(ctx, taskId, prev, ev.status, now);
     await broadcastTask(ctx, taskId);
-    if (prev !== ev.status) {
+    if (prev !== ev.status && !interim) {
       notifyStatus(ctx, { ...task, status: ev.status, last_error: extra.error }, extra);
     }
     // The turn just ended — hand the agent whatever the human queued while it

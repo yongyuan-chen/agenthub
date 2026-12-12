@@ -6316,6 +6316,11 @@ test('multiagent: a continued subagent keeps its process alive past the idle tim
   const taskId = res.body.task.id;
   await until(async () => (await core.getTask(cloud.ctx, taskId))?.status === 'review', 3000, 'dispatch turn settled');
   const session = exec.manager.sessions.get(taskId);
+  const reviewPushes = () => cloud.pushes.filter(p => p.title.includes('Review')).length;
+  const lastResult = async () => JSON.parse((await cloud.db.prepare("SELECT content FROM messages WHERE task_id = ? AND role = 'result' ORDER BY seq DESC LIMIT 1").bind(taskId).first()).content);
+  await until(async () => (await cloud.db.prepare("SELECT COUNT(*) AS n FROM messages WHERE task_id = ? AND role = 'result'").bind(taskId).first()).n === 1, 3000, 'result stored');
+  assert.equal((await lastResult()).background, 1, 'the dispatch turn is marked as an interim stop');
+  assert.equal(reviewPushes(), 0, 'no 待 Review push while the subagent is still out');
 
   await sleep(5);
   exec.manager._sweepIdle();
@@ -6332,6 +6337,8 @@ test('multiagent: a continued subagent keeps its process alive past the idle tim
   sessionOpts.onMessage({ type: 'result', subtype: 'success', total_cost_usd: 0.02, duration_ms: 10, num_turns: 1, is_error: false });
   session.busy = false;
   assert.deepEqual(statuses, ['running', 'review']);
+  await until(() => reviewPushes() === 1, 3000, 'the real end of the work is pushed');
+  assert.equal((await lastResult()).background, undefined);
   await until(async () => (await cloud.db.prepare("SELECT COUNT(*) AS n FROM messages WHERE task_id = ? AND role = 'agent_event'").bind(taskId).first()).n === 2, 3000, 'events stored');
   const events = (await cloud.db.prepare("SELECT content FROM messages WHERE task_id = ? AND role = 'agent_event' ORDER BY seq").bind(taskId).all()).results
     .map(r => JSON.parse(r.content));
