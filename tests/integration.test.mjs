@@ -6326,6 +6326,7 @@ test('multiagent: a continued subagent keeps its process alive past the idle tim
   exec.manager._sweepIdle();
   assert.equal(exec.manager.sessions.get(taskId), session, 'not reaped while its subagent is still working');
   assert.equal(session.alive, true);
+  assert.equal(exec.manager.hasActiveGeneration(), true, 'no self-update restart while background work is out');
 
   const statuses = [];
   const origSetStatus = exec.manager.setStatus.bind(exec.manager);
@@ -6339,6 +6340,7 @@ test('multiagent: a continued subagent keeps its process alive past the idle tim
   assert.deepEqual(statuses, ['running', 'review']);
   await until(() => reviewPushes() === 1, 3000, 'the real end of the work is pushed');
   assert.equal((await lastResult()).background, undefined);
+  assert.equal(exec.manager.hasActiveGeneration(), false, 'self-update allowed again once nothing is out');
   await until(async () => (await cloud.db.prepare("SELECT COUNT(*) AS n FROM messages WHERE task_id = ? AND role = 'agent_event'").bind(taskId).first()).n === 2, 3000, 'events stored');
   const events = (await cloud.db.prepare("SELECT content FROM messages WHERE task_id = ? AND role = 'agent_event' ORDER BY seq").bind(taskId).all()).results
     .map(r => JSON.parse(r.content));

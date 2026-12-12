@@ -262,6 +262,12 @@ export class SessionManager {
       if (!s.alive) continue;
       const t = this.db.getTask(taskId);
       if (t && ['starting', 'running'].includes(t.status)) return true;
+      // Background work (Monitor, run_in_background command, backgrounded
+      // subagent) lives inside this CLI process: restarting now would
+      // silently kill it between two of its wake-up turns, and a resumed
+      // session doesn't bring it back. Same cap as _sweepIdle, so one that
+      // hangs silently can't block updates forever.
+      if (s.runningSubagents?.size > 0 && Date.now() - s.lastActivity < SUBAGENT_IDLE_CAP_MS) return true;
     }
     return false;
   }
