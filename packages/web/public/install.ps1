@@ -331,4 +331,20 @@ $WindowsPowerShell = Find-Application @('powershell.exe')
 & $WindowsPowerShell -NoProfile -ExecutionPolicy Bypass -File 'deploy\setup-node.ps1' $env:NODE_ID
 if ($LASTEXITCODE -ne 0) { Fail "setup-node.ps1 exited with code $LASTEXITCODE" }
 Log 'AgentHub node installation completed successfully.'
+Write-Host ''
+if (Get-Command claude -ErrorAction SilentlyContinue) {
+  Log 'Claude Code 已就绪，直接输入 claude 即可 / Claude Code is ready - just type: claude'
+} else {
+  Log '新开一个 PowerShell 窗口后输入 claude / Open a new PowerShell window, then type: claude'
+}
+Write-Host @'
+
+  - 在 AgentHub 里选「中转站档案」：用你在 AgentHub 设置里配置的 API 跑 Claude Code，本机无需再配。
+    In AgentHub, pick a relay profile (中转站档案) to run Claude Code with the API configured in AgentHub - nothing to set up here.
+  - 本机也能自己用：输入 claude，用官方账号登录（/login），或自行配置别的 API。
+    You can also use it yourself on this machine: run claude and log in with your Claude account (/login), or configure another API.
+  - 本机配好后，在 AgentHub 里选「账号直连」，对话就会用这台机器自己的登录 / API 配置。
+    Once that's set up, choose 账号直连 (direct account) in AgentHub to use this machine's own login / API config.
+
+'@
 }

@@ -138,10 +138,45 @@ log "enrolling node and installing daemon..."
 APP_URL="$APP_URL" USER_TOKEN="$USER_TOKEN" TEAM_ID="$TEAM_ID" \
 bash deploy/setup-node.sh ${NODE_ID:+"$NODE_ID"}
 
-# Found live: a user ran `claude` right after install in the same terminal and
-# got "command not found" — the PATH line is in ~/.bashrc but their running
-# shell predates it. Say so instead of leaving them guessing.
-if ! (PATH="$ORIG_PATH"; hash -r; command -v claude >/dev/null 2>&1) && command -v claude >/dev/null 2>&1; then
-  echo
-  log "要在这个终端里直接用 claude，先运行：  source ~/.bashrc   （或重新登录）"
+# `curl | bash` runs in a child process, so neither the PATH we exported nor
+# the line we wrote to ~/.bashrc reaches the terminal the user is sitting in
+# — found live: `claude` right after install said "command not found". No
+# child can `source` into its parent, so instead drop a tiny `claude`
+# launcher into a directory that's *already* on that shell's PATH and that
+# the user owns (~/.local/bin, ~/bin, ...; /usr/local/bin only as root).
+# Falls back to telling them to `source ~/.bashrc` when there's no such dir.
+link_claude_for_current_shell() {
+  local CLAUDE_BIN NODE_BIN d
+  CLAUDE_BIN="$(command -v claude 2>/dev/null)" || return 1
+  NODE_BIN="$(command -v node 2>/dev/null)" || return 1
+  (PATH="$ORIG_PATH"; hash -r; command -v claude >/dev/null 2>&1) && return 0
+  local IFS=:
+  for d in $ORIG_PATH; do
+    case "$d" in
+      "$HOME"/*) ;;
+      /usr/local/bin) [ "$(id -u)" = 0 ] || continue ;;
+      *) continue ;;
+    esac
+    [ -d "$d" ] && [ -w "$d" ] && [ ! -e "$d/claude" ] || continue
+    printf '#!/bin/sh\n# agenthub: launcher for the claude CLI installed by the AgentHub installer\nPATH="%s:%s:$PATH" exec "%s" "$@"\n' \
+      "$(dirname "$CLAUDE_BIN")" "$(dirname "$NODE_BIN")" "$CLAUDE_BIN" > "$d/claude" && chmod +x "$d/claude" && return 0
+  done
+  return 1
+}
+
+echo
+if link_claude_for_current_shell; then
+  log "Claude Code 已就绪，直接输入 claude 即可 / Claude Code is ready — just type: claude"
+else
+  log "先运行 source ~/.bashrc（或重新登录），再输入 claude / Run: source ~/.bashrc (or log in again), then: claude"
 fi
+cat <<'MSG'
+
+  · 在 AgentHub 里选「中转站档案」：用你在 AgentHub 设置里配置的 API 跑 Claude Code，本机无需再配。
+    In AgentHub, pick a relay profile (中转站档案) to run Claude Code with the API configured in AgentHub — nothing to set up here.
+  · 本机也能自己用：输入 claude，用官方账号登录（/login），或自行配置别的 API。
+    You can also use it yourself on this machine: run claude and log in with your Claude account (/login), or configure another API.
+  · 本机配好后，在 AgentHub 里选「账号直连」，对话就会用这台机器自己的登录 / API 配置。
+    Once that's set up, choose 账号直连 (direct account) in AgentHub to use this machine's own login / API config.
+
+MSG
