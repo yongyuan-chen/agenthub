@@ -18,6 +18,9 @@ case "$APP_URL" in http://*|https://*) ;; *) echo "[install] ERROR: set APP_URL 
 USER_TOKEN="${USER_TOKEN:-}"
 NODE_ID="${NODE_ID:-}"
 TEAM_ID="${TEAM_ID:-}"
+# PATH as the user's own shell sees it — `curl | bash` runs us in a child
+# process, so whatever we add to PATH below never reaches that shell.
+ORIG_PATH="$PATH"
 
 log()  { printf '\033[1;36m[install]\033[0m %s\n' "$*"; }
 fail() { printf '\033[1;31m[install] ERROR:\033[0m %s\n' "$*" >&2; exit 1; }
@@ -134,3 +137,11 @@ cd "$DEST"
 log "enrolling node and installing daemon..."
 APP_URL="$APP_URL" USER_TOKEN="$USER_TOKEN" TEAM_ID="$TEAM_ID" \
 bash deploy/setup-node.sh ${NODE_ID:+"$NODE_ID"}
+
+# Found live: a user ran `claude` right after install in the same terminal and
+# got "command not found" — the PATH line is in ~/.bashrc but their running
+# shell predates it. Say so instead of leaving them guessing.
+if ! (PATH="$ORIG_PATH"; hash -r; command -v claude >/dev/null 2>&1) && command -v claude >/dev/null 2>&1; then
+  echo
+  log "要在这个终端里直接用 claude，先运行：  source ~/.bashrc   （或重新登录）"
+fi
