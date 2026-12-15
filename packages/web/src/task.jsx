@@ -15,8 +15,14 @@ import { useAttachments, AttachmentStrip, AttachButton, imageFilesFromPaste } fr
 import { NATIVE_MODELS, nativeModelLabel, authModeOf } from './native-auth.js';
 
 export function Md({ text }) {
-  const html = useMemo(() => renderMarkdown(text), [text]);
-  return <div className="md" dangerouslySetInnerHTML={{ __html: html }} />;
+  // The {__html} object itself is memoized, not just the string: React 19
+  // re-assigns innerHTML whenever that prop is a *new object*, equal string
+  // or not. With a fresh literal each render, every re-render — one per
+  // streamed message — rebuilt every message's DOM in the whole conversation,
+  // which dropped any text selection mid-copy (measured in Chrome: the
+  // selected text node was detached on the very next streamed message).
+  const html = useMemo(() => ({ __html: renderMarkdown(text) }), [text]);
+  return <div className="md" dangerouslySetInnerHTML={html} />;
 }
 
 // Identifies one send end-to-end (browser -> cloud row -> node event -> back).
@@ -1085,6 +1091,48 @@ export function TaskPane({ taskId, user, onClose, onOpenFiles, maximized, onTogg
   };
   useEffect(() => cancelPin, []);
 
+  // Text the reader has selected inside the list. While there is some, the
+  // list must not move under it — they're in the middle of copying it.
+  const hasListSelection = () => {
+    const sel = typeof document !== 'undefined' && document.getSelection?.();
+    const el = listRef.current;
+    return !!(sel && el && !sel.isCollapsed && sel.rangeCount && el.contains(sel.getRangeAt(0).commonAncestorContainer));
+  };
+  // A gesture only a person makes: stop holding the bottom *and* stop
+  // ignoring scroll events. The suppression window exists for the settle
+  // loop's own scrolls, but while the agent streams, every new message opens
+  // a fresh one — found live (and measured in Chrome): reading back was
+  // impossible, scrolling up was never read as leaving the bottom and the
+  // next message yanked you straight back down.
+  const releasePin = () => {
+    // Our own smooth scroll may still be animating toward the bottom; left
+    // alone it overrides the wheel/drag that just started (measured: the
+    // reader's scroll-up went nowhere). Re-targeting it to where we are
+    // now stops it.
+    const inFlight = Date.now() < suppressScrollUntilRef.current;
+    cancelPin();
+    suppressScrollUntilRef.current = 0;
+    const el = listRef.current;
+    if (inFlight && el) el.scrollTo({ top: el.scrollTop, behavior: 'instant' });
+  };
+  const onListWheel = (e) => {
+    releasePin();
+    if (e.deltaY < 0) setAtBottom(false);
+  };
+  const onListKeyDown = (e) => {
+    if (['PageUp', 'ArrowUp', 'Home'].includes(e.key)) { releasePin(); setAtBottom(false); }
+  };
+  useEffect(() => {
+    const onSelectionChange = () => {
+      if (!hasListSelection()) return;
+      releasePin();
+      setAtBottom(false);
+    };
+    document.addEventListener('selectionchange', onSelectionChange);
+    return () => document.removeEventListener('selectionchange', onSelectionChange);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Going to the bottom can't be a single assignment. .chat-list rows use
   // content-visibility, so an off-screen row reports contain-intrinsic-size's
   // fallback height rather than its real one until the browser lays it out —
@@ -1107,7 +1155,7 @@ export function TaskPane({ taskId, user, onClose, onOpenFiles, maximized, onTogg
     const step = () => {
       pinFrameRef.current = 0;
       const el = listRef.current;
-      if (!el) return;
+      if (!el || hasListSelection()) return;
       if (el.scrollHeight !== lastHeight) {
         lastHeight = el.scrollHeight;
         // .chat-list has scroll-behavior:smooth and rows still being
@@ -1158,6 +1206,7 @@ export function TaskPane({ taskId, user, onClose, onOpenFiles, maximized, onTogg
     // animates instead, which is exactly the long-distance case most likely
     // to outrun a short suppression window.
     if (!atBottom || !listRef.current || !(messages.length + pendingMessages.length)) return;
+    if (hasListSelection()) { setAtBottom(false); return; }
     const behavior = firstPinRef.current ? 'smooth' : 'instant';
     firstPinRef.current = true;
     scrollToBottom(behavior);
@@ -1401,8 +1450,8 @@ export function TaskPane({ taskId, user, onClose, onOpenFiles, maximized, onTogg
               assignments produce scroll events too, and these two are the
               gestures only a person can produce. */}
           <div
-            className="chat-list" ref={listRef} onScroll={onScroll}
-            onWheel={cancelPin} onTouchMove={cancelPin}
+            className="chat-list" ref={listRef} onScroll={onScroll} tabIndex={-1}
+            onWheel={onListWheel} onTouchMove={releasePin} onMouseDown={releasePin} onKeyDown={onListKeyDown}
           >
             {/* Scrolling up loads this by itself; the button is what that
                 looks like while it happens, and the way out if the automatic
@@ -1438,7 +1487,7 @@ export function TaskPane({ taskId, user, onClose, onOpenFiles, maximized, onTogg
             {task.status === 'running' && <ThinkingIndicator elapsed={elapsed} />}
           </div>
           {!atBottom && (
-            <button className="jump-latest" onClick={() => { setAtBottom(true); scrollToBottom('smooth'); }}>
+            <button className="jump-latest" onClick={() => { if (hasListSelection()) document.getSelection().removeAllRanges(); setAtBottom(true); scrollToBottom('smooth'); }}>
               有新消息 ↓
             </button>
           )}

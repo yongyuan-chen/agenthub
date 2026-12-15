@@ -1,8 +1,16 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAgent } from 'agents/react';
 import { getToolApproval, useAgentChat } from '@cloudflare/ai-chat/react';
 import { getToken } from './api.js';
 import { renderMarkdown } from './md.js';
+
+// Memoized {__html} object: React 19 rewrites innerHTML whenever the prop is
+// a new object, so an inline literal re-built every message (and dropped any
+// selection) on each streamed update. Same fix as task.jsx's Md.
+function MarkdownHtml({ text }) {
+  const html = useMemo(() => ({ __html: renderMarkdown(text || '') }), [text]);
+  return <div dangerouslySetInnerHTML={html} />;
+}
 
 const LEVEL_LABEL = {
   off: '全部人工',
@@ -65,7 +73,7 @@ function NoticeList({ notices }) {
           {notices.slice(0, 12).map((n, i) => (
             <li key={`${n.at}-${i}`} className={`sv-notice sv-notice-${n.kind}`}>
               <span className="muted">{new Date(n.at).toLocaleString()}</span>
-              <div dangerouslySetInnerHTML={{ __html: renderMarkdown(n.text || '') }} />
+              <MarkdownHtml text={n.text} />
             </li>
           ))}
         </ul>
@@ -181,7 +189,7 @@ export function SupervisorPage() {
             <div className="msg-col">
               {(m.parts || []).map((part, i) => {
                 if (part.type === 'text') {
-                  return <div key={i} dangerouslySetInnerHTML={{ __html: renderMarkdown(part.text || '') }} />;
+                  return <MarkdownHtml key={i} text={part.text} />;
                 }
                 if (toolNameOf(part)) {
                   return <ToolPart key={i} part={part} onApprove={approve} busy={busy} />;

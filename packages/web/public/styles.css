@@ -503,6 +503,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--brand); }
    without it, translucent-white assistant bubbles would be invisible against
    a pure-white pane. */
 .chat-list { flex: 1; overflow-y: auto; scroll-behavior: smooth; padding: 18px 0 10px; }
+.chat-list:focus { outline: none; }
 .chat-list > * { content-visibility: auto; contain-intrinsic-size: auto 60px; }
 /* Every direct child of the list is centred on the same 900px column so
    bubbles, tool rows and permission cards share one left/right edge. */
