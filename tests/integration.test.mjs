@@ -994,7 +994,10 @@ test('assistant thinking blocks are persisted as their own message role, and usa
         usage: { input_tokens: 100, cache_read_input_tokens: 4000, cache_creation_input_tokens: 900, output_tokens: 50 },
       },
     });
-    opts.onMessage({ type: 'result', subtype: 'success', total_cost_usd: 0.01, duration_ms: 100, num_turns: 1, is_error: false });
+    // The CLI's real result shape: a main-thread entry plus a subagent's on
+    // a smaller model — the main one's window is the conversation's.
+    opts.onMessage({ type: 'result', subtype: 'success', total_cost_usd: 0.01, duration_ms: 100, num_turns: 1, is_error: false,
+      modelUsage: { 'claude-opus-5-5': { contextWindow: 1_000_000 }, 'claude-haiku-5-5': { contextWindow: 200_000 } } });
     session.busy = false;
   });
   exec.link.start();
@@ -1012,6 +1015,8 @@ test('assistant thinking blocks are persisted as their own message role, and usa
 
   const t = await core.getTask(cloud.ctx, taskId);
   assert.equal(t.context_tokens, 100 + 4000 + 900);
+  await until(async () => (await cloud.api('GET', `/api/tasks/${taskId}`, {})).body.task?.context_window === 1_000_000, 3000, 'context window reported to the board');
+  assert.equal((await core.getTask(cloud.ctx, taskId)).context_tokens, 100 + 4000 + 900, 'the window-only update keeps the token count');
 
   exec.manager.shutdown();
   exec.link.stop();

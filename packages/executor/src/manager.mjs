@@ -159,6 +159,18 @@ function parentOf(msg) {
 
 // The CLI's subagent lifecycle system messages (verified against claude
 // 2.1.296), mapped to the phase recorded on an 'agent_event' message.
+// The main thread's context window from a claude result's modelUsage —
+// keyed by model id; subagents on other models get entries of their own, so
+// prefer the model the session started with, else the largest window listed.
+export function claudeContextWindow(modelUsage, mainModel) {
+  if (!modelUsage || typeof modelUsage !== 'object') return null;
+  const ok = (n) => Number.isFinite(n) && n > 0 ? n : null;
+  const main = mainModel && ok(modelUsage[mainModel]?.contextWindow);
+  if (main) return main;
+  const all = Object.values(modelUsage).map(u => ok(u?.contextWindow)).filter(Boolean);
+  return all.length ? Math.max(...all) : null;
+}
+
 const SUBAGENT_LIFECYCLE = { task_started: 'started', task_progress: 'progress', task_notification: 'finished' };
 
 // How long a process with a backgrounded subagent still out survives without
@@ -616,6 +628,8 @@ export class SessionManager {
           // thread. Show it as running like any other turn; its 'result'
           // settles it back through the normal path below.
           const live = this.sessions.get(taskId);
+          // Which modelUsage entry is the main thread's (see claudeContextWindow).
+          if (live && msg.model) live.mainModel = msg.model;
           if (t.status === 'review' && live && !live.busy) {
             live.busy = true;
             this.setStatus(taskId, 'running');
@@ -753,16 +767,36 @@ export class SessionManager {
         // the isolated copy — read usage from wherever they actually live.
         const tx = backendFor(t);
         const usageFile = tx.transcriptFile(this.config, t);
+        // The model's real context window, for the 上下文 % chip: codex's
+        // rollout records it, the claude CLI reports it per model on every
+        // result (modelUsage[model].contextWindow — 1,000,000 for a 1M
+        // model, where a fixed 200k denominator read "100%" at 200k).
+        const claudeWindow = claudeContextWindow(msg.modelUsage, session?.mainModel);
+        let contextWindow = session?.caps?.contextWindow || claudeWindow || null;
+        let usageSent = false;
         if (usageFile) {
           const usage = tx.usageOf(usageFile);
+          contextWindow = usage?.contextWindow || contextWindow;
           if (usage?.contextTokens) {
             this.db.patchTask(taskId, { contextTokens: usage.contextTokens });
-            this.emit(taskId, { k: 'usage', contextTokens: usage.contextTokens });
+            this.emit(taskId, { k: 'usage', contextTokens: usage.contextTokens, ...(contextWindow ? { contextWindow } : {}) });
+            usageSent = true;
           }
           // The rollout records the model's real window; keeping it on the
           // session is what lets _maybeAutoCompact use the actual limit
-          // instead of a hardcoded constant.
+          // instead of a hardcoded constant. Only codex's: a claude process
+          // compacts itself mid-turn, and a known window would switch on
+          // _maybeAutoCompact's duplicate turn-end compaction for it.
           if (usage?.contextWindow && session?.caps) session.caps.contextWindow = usage.contextWindow;
+        }
+        // No transcript usage to ride on (unreadable file, a backend without
+        // one): still get a newly learned window to the board, once.
+        if (contextWindow && session && (usageSent || session.sentContextWindow !== contextWindow)) {
+          if (!usageSent) {
+            const tokens = this.db.getTask(taskId)?.context_tokens ?? null;
+            this.emit(taskId, { k: 'usage', contextTokens: tokens, contextWindow });
+          }
+          session.sentContextWindow = contextWindow;
         }
         // Background work (a Monitor, a run_in_background command, a
         // backgrounded subagent) still out when this turn settles: the CLI

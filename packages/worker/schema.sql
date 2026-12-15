@@ -404,6 +404,14 @@ CREATE TABLE IF NOT EXISTS task_activity (
   attention_at INTEGER
 );
 
+-- The model's real context window as the node last reported it (claude's
+-- modelUsage / codex's rollout) — the denominator of the 上下文 % chip. Side
+-- table for the same no-ALTER reason as task_activity.
+CREATE TABLE IF NOT EXISTS task_context (
+  task_id TEXT PRIMARY KEY,
+  context_window INTEGER
+);
+
 -- Per-user read state: a project conversation is visible to every member, so
 -- "seen" can't live on the task row — each member clears their own dot by
 -- looking at the conversation. No row = never seen (anything with an

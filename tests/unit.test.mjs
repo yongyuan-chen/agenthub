@@ -247,3 +247,13 @@ test('elapsedOf only counts a turn that is actually running and has a start stam
   assert.equal(elapsedOf(null, now), null);
   assert.deepEqual([...RUNNING_STATUSES].sort(), ['running', 'starting']);
 });
+
+test('claudeContextWindow: the main model entry wins, else the largest; contextWindowOf falls back sensibly', async () => {
+  const { claudeContextWindow } = await import('../packages/executor/src/manager.mjs');
+  const mu = { 'claude-opus-5-5': { contextWindow: 1_000_000 }, 'claude-haiku-5-5': { contextWindow: 200_000 } };
+  assert.equal(claudeContextWindow(mu, 'claude-haiku-5-5'), 200_000);
+  assert.equal(claudeContextWindow(mu, 'unknown-model'), 1_000_000);
+  assert.equal(claudeContextWindow(mu, undefined), 1_000_000);
+  assert.equal(claudeContextWindow({ m: { contextWindow: 'x' } }, 'm'), null);
+  assert.equal(claudeContextWindow(undefined, 'm'), null);
+});

@@ -739,6 +739,13 @@ export async function absorbEvent(ctx, nodeId, { taskId, seq, ev }) {
     await broadcastTask(ctx, taskId);
   } else if (ev.k === 'usage' && fresh) {
     await q(ctx.db, 'UPDATE tasks SET context_tokens = ?, updated_at = ? WHERE id = ?', ev.contextTokens, now, taskId).run();
+    const contextWindow = Number(ev.contextWindow);
+    if (Number.isInteger(contextWindow) && contextWindow > 0) {
+      await q(ctx.db,
+        `INSERT INTO task_context (task_id, context_window) VALUES (?, ?)
+         ON CONFLICT(task_id) DO UPDATE SET context_window = excluded.context_window`,
+        taskId, contextWindow).run();
+    }
     await broadcastTask(ctx, taskId);
   }
 
@@ -775,13 +782,17 @@ async function recordActivity(ctx, taskId, prevStatus, nextStatus, now) {
 async function attachActivity(ctx, tasks, seenAtByTask = null) {
   if (!tasks.length) return;
   const ids = tasks.map(t => t.id);
-  const rows = await q(ctx.db,
-    `SELECT task_id, run_started_at, attention_at FROM task_activity WHERE task_id IN (${inClause(ids)})`, ...ids).all();
+  const [rows, windows] = await Promise.all([
+    q(ctx.db, `SELECT task_id, run_started_at, attention_at FROM task_activity WHERE task_id IN (${inClause(ids)})`, ...ids).all(),
+    q(ctx.db, `SELECT task_id, context_window FROM task_context WHERE task_id IN (${inClause(ids)})`, ...ids).all(),
+  ]);
   const byTask = new Map((rows.results ?? rows).map(r => [r.task_id, r]));
+  const windowByTask = new Map((windows.results ?? windows).map(r => [r.task_id, r.context_window]));
   for (const t of tasks) {
     const row = byTask.get(t.id);
     t.run_started_at = row?.run_started_at ?? null;
     t.attention_at = row?.attention_at ?? null;
+    t.context_window = windowByTask.get(t.id) ?? null;
     if (seenAtByTask) t.seen_at = seenAtByTask.get(t.id) ?? null;
   }
 }

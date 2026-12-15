@@ -429,10 +429,15 @@ function PermCard({ task, msg, isCreator }) {
   );
 }
 
-// Sonnet/Opus-family context window — not exact per-model, but close enough
-// to give an early warning before the hard "prompt too long" API failure,
-// which is the whole point (see the executor's usage-tracking comment).
-const CONTEXT_WINDOW_TOKENS = 200_000;
+// Fallback only, for a task whose node hasn't reported the model's real
+// window yet (task.context_window — from the claude CLI's modelUsage or
+// codex's rollout): the ~200k most models have. A conversation already past
+// it plainly isn't on a 200k model — the 1M variants are the only bigger ones.
+const DEFAULT_CONTEXT_WINDOW_TOKENS = 200_000;
+export function contextWindowOf(tokens, reported) {
+  if (Number.isFinite(reported) && reported > 0) return reported;
+  return tokens > DEFAULT_CONTEXT_WINDOW_TOKENS ? 1_000_000 : DEFAULT_CONTEXT_WINDOW_TOKENS;
+}
 
 // claude CLI's own fixed wording when it refuses --permission-mode
 // bypassPermissions under root/sudo (session.mjs's error surfaces this
@@ -440,11 +445,12 @@ const CONTEXT_WINDOW_TOKENS = 200_000;
 // choices instead of just the generic retry button.
 const ROOT_BYPASS_ERROR = '--dangerously-skip-permissions cannot be used with root/sudo';
 
-function ContextChip({ tokens }) {
-  const pct = Math.min(100, Math.round((tokens / CONTEXT_WINDOW_TOKENS) * 100));
+function ContextChip({ tokens, window: reported }) {
+  const window = contextWindowOf(tokens, reported);
+  const pct = Math.min(100, Math.round((tokens / window) * 100));
   const level = pct >= 90 ? 'ctx-danger' : pct >= 70 ? 'ctx-warn' : 'ctx-ok';
   return (
-    <span className={`chip ctx-chip ${level}`} title={`上下文约 ${tokens.toLocaleString()} / ${CONTEXT_WINDOW_TOKENS.toLocaleString()} tokens`}>
+    <span className={`chip ctx-chip ${level}`} title={`上下文约 ${tokens.toLocaleString()} / ${window.toLocaleString()} tokens${reported ? '' : '(窗口为估计值)'}`}>
       上下文 {pct}%
     </span>
   );
@@ -1413,7 +1419,7 @@ export function TaskPane({ taskId, user, onClose, onOpenFiles, maximized, onTogg
               && <span className="muted">${task.cost_usd.toFixed(3)}</span>}
             {!!task.context_tokens && (task.backend === 'codex'
               ? <span className="chip ctx-chip ctx-ok" title={`当前上下文约 ${task.context_tokens.toLocaleString()} tokens`}>上下文 {task.context_tokens.toLocaleString()} tokens</span>
-              : <ContextChip tokens={task.context_tokens} />)}
+              : <ContextChip tokens={task.context_tokens} window={task.context_window} />)}
           </div>
         </div>
         {/* Tabs and pane buttons travel together: as one flex item they wrap
