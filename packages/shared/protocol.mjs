@@ -223,9 +223,13 @@ export const FEATURE_NATIVE_AUTH = 'native-auth';
 // An older node simply never replies, which would read as "no sessions" —
 // the cloud says "upgrade the node" instead.
 export const FEATURE_NODE_SESSIONS = 'node-sessions';
+// Answers term_attach/term_input/term_resize/term_detach/term_kill with a
+// persistent shell (see executor/src/terminal.mjs). An older node would leave
+// the 终端 tab spinning forever, so the cloud refuses it instead.
+export const FEATURE_TERMINAL = 'terminal';
 export const EXECUTOR_FEATURES = [
   FEATURE_MESSAGE_ACK, FEATURE_TASK_IMAGES, FEATURE_FILE_IO, FEATURE_SESSION_FORK, FEATURE_CLI_UPGRADE,
-  FEATURE_MULTI_AGENT, FEATURE_MESSAGE_REWIND, FEATURE_NATIVE_AUTH, FEATURE_NODE_SESSIONS,
+  FEATURE_MULTI_AGENT, FEATURE_MESSAGE_REWIND, FEATURE_NATIVE_AUTH, FEATURE_NODE_SESSIONS, FEATURE_TERMINAL,
 ];
 
 // Caps for the file browser, shared so the executor and the cloud agree.

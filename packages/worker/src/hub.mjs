@@ -156,6 +156,31 @@ export class Hub {
       return new Response(null, { status: 101, webSocket: pair[0] });
     }
 
+    // A browser terminal. Authorized once, here: the task must be visible to
+    // this user and run on a node they own — the shell runs as that machine's
+    // OS user, so a teammate's node never hands out a shell, whatever project
+    // the conversation is shared with.
+    if (url.pathname === '/ws/term') {
+      const taskId = url.searchParams.get('task') || '';
+      const cols = Number(url.searchParams.get('cols')) || 80;
+      const rows = Number(url.searchParams.get('rows')) || 24;
+      const access = await core.terminalAccess(this.ctx(userId), userId, taskId);
+      const pair = new WebSocketPair();
+      if (access.error) {
+        // Accepted only to say why, then closed: a refused upgrade gives the
+        // browser nothing but a generic failure.
+        pair[1].accept();
+        pair[1].send(JSON.stringify({ t: 'term_state', error: access.error }));
+        pair[1].close(4003, 'denied');
+        return new Response(null, { status: 101, webSocket: pair[0] });
+      }
+      this.state.acceptWebSocket(pair[1], [`term:${taskId}`, 'term']);
+      pair[1].serializeAttachment({ kind: 'term', userId, taskId, nodeId: access.nodeId, cwd: access.cwd, cols, rows });
+      const sent = this.ctx().sendToNode(access.nodeId, { t: 'term_attach', taskId, cwd: access.cwd, cols, rows });
+      if (!sent) pair[1].send(JSON.stringify({ t: 'term_state', offline: true }));
+      return new Response(null, { status: 101, webSocket: pair[0] });
+    }
+
     if (url.pathname === '/ws/executor') {
       const nodeId = url.searchParams.get('node') || '';
       const token = url.searchParams.get('token') || '';
@@ -210,7 +235,19 @@ export class Hub {
     let msg;
     try { msg = JSON.parse(typeof data === 'string' ? data : new TextDecoder().decode(data)); } catch { return; }
     const att = ws.deserializeAttachment() || {};
+    if (att.kind === 'term') { this.termFromBrowser(ws, att, msg); return; }
     if (att.kind !== 'node') return; // frontends are receive-only
+    // Terminal output: straight through to whoever is watching, no D1 and no
+    // place in the serialized chain below (a busy shell must not queue behind
+    // event absorption, nor the other way round).
+    if (msg.t === 'term_out' || msg.t === 'term_state' || msg.t === 'term_exit') {
+      const data = JSON.stringify(msg);
+      for (const s of this.state.getWebSockets(`term:${msg.taskId}`)) {
+        if ((s.deserializeAttachment() || {}).nodeId !== att.nodeId) continue;
+        try { s.send(data); } catch { /* closing */ }
+      }
+      return;
+    }
     if (msg.t === 'durable_cmd_ack' && msg.commandKey) {
       await core.ackDurableCommand(this.ctx(), att.nodeId, msg.commandKey);
       return;
@@ -231,7 +268,13 @@ export class Hub {
     this._processing = this._processing.then(async () => {
       const ctx = this.ctx();
       try {
-        if (msg.t === 'hello') await core.handleHello(ctx, att.nodeId, msg);
+        if (msg.t === 'hello') {
+          await core.handleHello(ctx, att.nodeId, msg);
+          // A node that just (re)connected lost its terminal streams with the
+          // old socket, and maybe restarted outright: re-attach every open
+          // terminal on it, which also resends each one's screen.
+          this.reattachTerminals(att.nodeId);
+        }
         else if (msg.t === 'hb') {
           await core.handleHeartbeat(ctx, att.nodeId);
           // A real round-trip signal, not just "I sent something" — a
@@ -252,10 +295,51 @@ export class Hub {
 
   async webSocketClose(ws) {
     const att = ws.deserializeAttachment() || {};
+    if (att.kind === 'term') {
+      // Last viewer gone: the node can stop streaming. The shell stays.
+      const remaining = this.state.getWebSockets(`term:${att.taskId}`).filter(s => s !== ws);
+      if (!remaining.length) this.ctx().sendToNode(att.nodeId, { t: 'term_detach', taskId: att.taskId });
+      return;
+    }
     if (att.kind === 'node') {
+      const others = this.state.getWebSockets(`node:${att.nodeId}`).filter(s => s !== ws);
+      if (!others.length) {
+        for (const s of this.state.getWebSockets('term')) {
+          if ((s.deserializeAttachment() || {}).nodeId !== att.nodeId) continue;
+          try { s.send(JSON.stringify({ t: 'term_state', offline: true })); } catch { /* closing */ }
+        }
+      }
       // Only mark offline if this was the last socket for that node.
       const remaining = this.state.getWebSockets(`node:${att.nodeId}`).filter(s => s !== ws);
       if (remaining.length === 0) await core.markNodeOffline(this.ctx(), att.nodeId);
+    }
+  }
+
+  termFromBrowser(ws, att, msg) {
+    const ctx = this.ctx();
+    if (msg.t === 'in' && typeof msg.d === 'string' && msg.d.length <= 64 * 1024) {
+      ctx.sendToNode(att.nodeId, { t: 'term_input', taskId: att.taskId, data: msg.d });
+    } else if (msg.t === 'resize') {
+      const cols = Math.max(10, Math.min(Number(msg.cols) || 80, 500));
+      const rows = Math.max(4, Math.min(Number(msg.rows) || 24, 300));
+      ws.serializeAttachment({ ...att, cols, rows });
+      ctx.sendToNode(att.nodeId, { t: 'term_resize', taskId: att.taskId, cols, rows });
+    } else if (msg.t === 'kill') {
+      ctx.sendToNode(att.nodeId, { t: 'term_kill', taskId: att.taskId });
+    } else if (msg.t === 'attach') {
+      // The shell exited and the viewer asked for a fresh one, or wants its
+      // screen resent.
+      ctx.sendToNode(att.nodeId, { t: 'term_attach', taskId: att.taskId, cwd: att.cwd, cols: att.cols, rows: att.rows });
+    }
+  }
+
+  reattachTerminals(nodeId) {
+    const seen = new Set();
+    for (const s of this.state.getWebSockets('term')) {
+      const a = s.deserializeAttachment() || {};
+      if (a.nodeId !== nodeId || seen.has(a.taskId)) continue;
+      seen.add(a.taskId);
+      this.ctx().sendToNode(nodeId, { t: 'term_attach', taskId: a.taskId, cwd: a.cwd, cols: a.cols, rows: a.rows });
     }
   }
 

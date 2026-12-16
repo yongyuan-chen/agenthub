@@ -10,6 +10,7 @@ import { fmtAge, fmtDuration } from './format.js';
 import { RUNNING_STATUSES, useElapsed } from './elapsed.js';
 import { SessionPicker } from './sessionpicker.jsx';
 import { SubagentPanel } from './subagents.jsx';
+import { TerminalView } from './terminal.jsx';
 import { SPAWN_TOOL_NAMES, CONTINUE_TOOL_NAME, isSubagentInternal } from './subagent-tree.js';
 import { useAttachments, AttachmentStrip, AttachButton, imageFilesFromPaste } from './composer.jsx';
 import { NATIVE_MODELS, nativeModelLabel, authModeOf } from './native-auth.js';
@@ -885,7 +886,16 @@ export function TaskPane({ taskId, user, onClose, onOpenFiles, maximized, onTogg
   // transcript yet, and rendering them inline implies the agent has seen them.
   const queuedMessages = pendingMessages.filter(p => p.state === 'queued');
   const inFlightMessages = pendingMessages.filter(p => p.state !== 'queued');
-  const [tab, setTab] = useState('chat');
+  // A terminal-only conversation has no agent: it opens on its terminal.
+  const terminalOnly = task?.agent_mode === 'terminal';
+  const [tab, setTab] = useState(terminalOnly ? 'term' : 'chat');
+  // The shell runs as the node's OS user, so only its owner gets one (the
+  // cloud enforces the same, see hub-core.mjs terminalAccess).
+  const canTerminal = !!task && state.nodes.get(task.node_id)?.owner_user_id === user?.id;
+  // Mounted on first open and then kept (hidden) across tab switches, so the
+  // screen and scrollback don't get rebuilt every time.
+  const [termMounted, setTermMounted] = useState(terminalOnly);
+  useEffect(() => { if (tab === 'term') setTermMounted(true); }, [tab]);
   // Queueing is on by default. Turning it off is a per-conversation choice
   // about how *this* agent should be interrupted, so it lives next to the
   // composer and persists locally rather than becoming an account setting.
@@ -1428,7 +1438,10 @@ export function TaskPane({ taskId, user, onClose, onOpenFiles, maximized, onTogg
             line of their own. */}
         <div className="pane-header-actions">
           <nav className="tabs">
-            {[['chat', '对话'], ...(task.agent_mode === 'multi' ? [['agents', '子代理']] : []), ['diff', '变更'], ['info', '信息']].map(([k, label]) => (
+            {(terminalOnly
+              ? [['term', '终端'], ['info', '信息']]
+              : [['chat', '对话'], ...(task.agent_mode === 'multi' ? [['agents', '子代理']] : []), ['diff', '变更'], ...(canTerminal ? [['term', '终端']] : []), ['info', '信息']]
+            ).map(([k, label]) => (
               <button key={k} className={tab === k ? 'active' : ''} onClick={() => setTab(k)}>{label}</button>
             ))}
           </nav>
@@ -1616,6 +1629,15 @@ export function TaskPane({ taskId, user, onClose, onOpenFiles, maximized, onTogg
       )}
 
       {tab === 'diff' && <div className="tab-scroll"><DiffView messages={messages} hasOlder={hasOlder} onLoadOlder={loadOlder} /></div>}
+
+      {termMounted && canTerminal && (
+        <div className="terminal-tab" style={{ display: tab === 'term' ? 'flex' : 'none' }}>
+          <TerminalView taskId={task.id} active={tab === 'term'} />
+        </div>
+      )}
+      {tab === 'term' && !canTerminal && (
+        <div className="tab-scroll"><div className="muted terminal-denied">终端只对节点主人开放:shell 以节点 {task.node_id} 上的系统用户身份运行。</div></div>
+      )}
 
       {tab === 'info' && (
         <div className="tab-scroll info-view">

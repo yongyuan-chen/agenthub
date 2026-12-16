@@ -768,6 +768,18 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--brand); }
 .path-suggestions { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; max-height: 180px; overflow-y: auto; }
 .advanced-inline { width: 100%; max-width: 640px; }
 .draft-empty { text-align: center; margin-top: 8px; }
+/* 终端 (terminal.jsx) */
+.terminal-tab { flex: 1; min-height: 0; flex-direction: column; }
+.terminal-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; background: #11161c; border-radius: 0 0 12px 12px; overflow: hidden; }
+.terminal-bar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; font-size: 12px; color: #aab6c2; background: #0c1015; border-bottom: 1px solid #1f2a35; flex-wrap: wrap; }
+.terminal-bar.warn { color: #e4b766; }
+.terminal-bar.err { color: #ff8a8a; }
+.terminal-bar .terminal-status { flex: 1; min-width: 0; }
+.terminal-bar .terminal-cwd { color: #6f7f8f; font-family: ui-monospace, Menlo, monospace; word-break: break-all; }
+.terminal-bar button { color: #aab6c2; padding: 2px 8px; }
+.terminal-host { flex: 1; min-height: 0; padding: 6px 4px 4px 8px; }
+.terminal-host .xterm { height: 100%; }
+.terminal-denied { padding: 24px; }
 /* 「继续这台节点上已有的对话」 (inherit.jsx) */
 .inherit { width: 100%; max-width: 720px; display: flex; flex-direction: column; gap: 8px; }
 .inherit-toggle { align-self: flex-start; }

@@ -13,7 +13,7 @@
 //   listSessions(nodeId, path)    -> Promise<{sessions}|null> (same shape, lists existing claude sessions for a path)
 //   push(payload, ownerUserId)    -> void    (web push fan-out, fire and forget)
 //   now()                         -> epoch ms
-import { userCanTransition, ulid, sha256Hex, MAX_IMAGES_PER_MESSAGE, MAX_ATTACHMENT_TOTAL_RAW_BYTES, ALLOWED_IMAGE_MIME_TYPES, PROTOCOL_VERSION, BACKENDS, DEFAULT_BACKEND, isValidClientMessageId, OUTBOUND_MESSAGE_TTL_MS, FEATURE_MESSAGE_ACK, FEATURE_TASK_IMAGES, FEATURE_FILE_IO, FEATURE_SESSION_FORK, FEATURE_MESSAGE_REWIND, FEATURE_CLI_UPGRADE, FEATURE_MULTI_AGENT, FEATURE_NATIVE_AUTH, FEATURE_NODE_SESSIONS, PROJECT_KINDS, DEFAULT_PROJECT_KIND, MAX_FILE_READ_BYTES } from '../../shared/protocol.mjs';
+import { userCanTransition, ulid, sha256Hex, MAX_IMAGES_PER_MESSAGE, MAX_ATTACHMENT_TOTAL_RAW_BYTES, ALLOWED_IMAGE_MIME_TYPES, PROTOCOL_VERSION, BACKENDS, DEFAULT_BACKEND, isValidClientMessageId, OUTBOUND_MESSAGE_TTL_MS, FEATURE_MESSAGE_ACK, FEATURE_TASK_IMAGES, FEATURE_FILE_IO, FEATURE_SESSION_FORK, FEATURE_MESSAGE_REWIND, FEATURE_CLI_UPGRADE, FEATURE_MULTI_AGENT, FEATURE_NATIVE_AUTH, FEATURE_NODE_SESSIONS, FEATURE_TERMINAL, PROJECT_KINDS, DEFAULT_PROJECT_KIND, MAX_FILE_READ_BYTES } from '../../shared/protocol.mjs';
 import * as accounts from './accounts.mjs';
 import { hashPassword } from './auth.mjs';
 import { cachedCliVersions } from './cli-releases.mjs';
@@ -291,16 +291,16 @@ async function taskAgentMode(db, taskId) {
   return row?.mode === 'multi' ? 'multi' : 'single';
 }
 
-// Batch-attaches `agent_mode` ('single'|'multi') to each task in a list. Every
+// Batch-attaches `agent_mode` ('single'|'multi'|'terminal') to each task in a list. Every
 // task payload the frontend receives needs it: the store replaces task
 // objects wholesale (see broadcastTask's comment), so one path missing it
 // would make the 子代理 tab flicker away.
 async function attachAgentModes(db, tasks) {
   if (!tasks.length) return;
   const ids = tasks.map(t => t.id);
-  const rows = await q(db, `SELECT task_id FROM task_agent_modes WHERE task_id IN (${inClause(ids)}) AND mode = 'multi'`, ...ids).all();
-  const multi = new Set((rows.results ?? rows).map(r => r.task_id));
-  for (const t of tasks) t.agent_mode = multi.has(t.id) ? 'multi' : 'single';
+  const rows = await q(db, `SELECT task_id, mode FROM task_agent_modes WHERE task_id IN (${inClause(ids)}) AND mode IN ('multi', 'terminal')`, ...ids).all();
+  const modes = new Map((rows.results ?? rows).map(r => [r.task_id, r.mode]));
+  for (const t of tasks) t.agent_mode = modes.get(t.id) || 'single';
 }
 
 // Upper bound on one subagent-messages answer. A busy multiagent
@@ -1413,7 +1413,59 @@ async function invalidateConversationSource(ctx, nodeId, sessionId, sourceId, ta
 // that already exists in the user's home (only ever a claude one, see below);
 // branching *creates* the session first and then hands it here, so it can be
 // either backend and must not be refused for not being claude.
+// Who may open a terminal on a conversation: anyone who can see it AND owns
+// the node it runs on. The second half is the real gate — the shell runs as
+// that machine's OS user, so sharing a conversation (or a node) with a
+// project must never be read as handing out shell access to its members.
+export async function terminalAccess(ctx, userId, taskId) {
+  const task = taskId && await getTask(ctx, taskId);
+  if (!task) return { error: '对话不存在' };
+  const node = await q(ctx.db, 'SELECT id, owner_user_id FROM nodes WHERE id = ?', task.node_id).first();
+  if (!node) return { error: '这个对话所在的节点已经不存在了' };
+  if (node.owner_user_id !== userId) return { error: '终端只对节点主人开放:shell 以这台机器上的系统用户身份运行' };
+  if (task.owner_user_id !== userId) {
+    const shared = await q(ctx.db,
+      'SELECT 1 FROM task_teams JOIN team_members ON team_members.team_id = task_teams.team_id WHERE task_teams.task_id = ? AND team_members.user_id = ? LIMIT 1',
+      taskId, userId).first();
+    if (!shared) return { error: '对话不存在' };
+  }
+  if (!(await nodeSupports(ctx.db, node.id, FEATURE_TERMINAL))) {
+    return { error: `节点 ${node.id} 的 executor 还不支持终端,请等它自动升级(约 2-3 分钟)后重试` };
+  }
+  return { nodeId: node.id, cwd: task.repo_url && isLocalTaskPath(String(task.repo_url)) ? task.repo_url : null };
+}
+
+// A terminal-only conversation: no agent, no model, nothing dispatched — the
+// node only ever hears about it when its terminal is opened. Same node rules
+// as any conversation, plus the terminal's own (node owner only).
+async function createTerminalTask(ctx, body, userId) {
+  const { title, nodeId, repoUrl } = body || {};
+  if (!nodeId) return err(400, 'nodeId required');
+  if (!(await assertTeamMember(ctx, ctx.teamId))) return err(403, 'not a member of that team');
+  const node = ctx.teamId
+    ? await q(ctx.db, 'SELECT id, owner_user_id FROM nodes WHERE id = ? AND id IN (SELECT node_id FROM node_teams WHERE team_id = ?)', nodeId, ctx.teamId).first()
+    : await q(ctx.db, 'SELECT id, owner_user_id FROM nodes WHERE id = ? AND owner_user_id = ?', nodeId, userId).first();
+  if (!node) return err(400, `unknown node: ${nodeId}`);
+  if (node.owner_user_id !== userId) return err(403, '终端只对节点主人开放:shell 以这台机器上的系统用户身份运行');
+  if (!(await nodeSupports(ctx.db, nodeId, FEATURE_TERMINAL))) {
+    return err(409, `节点 ${nodeId} 的 executor 还不支持终端,请等它自动升级(约 2-3 分钟)后重试`);
+  }
+  const id = ulid();
+  const now = ctx.now();
+  const cwd = repoUrl && isLocalTaskPath(String(repoUrl)) ? String(repoUrl) : null;
+  const statements = [
+    q(ctx.db, `INSERT INTO tasks (id, title, spec, repo_url, node_id, owner_user_id, team_id, status, permission_mode, created_at, updated_at)
+      VALUES (?, ?, '', ?, ?, ?, ?, 'idle', 'default', ?, ?)`, id, String(title || '').trim() || `终端 · ${nodeId}`, cwd, nodeId, userId, ctx.teamId || null, now, now),
+    q(ctx.db, "INSERT INTO task_agent_modes (task_id, mode) VALUES (?, 'terminal')", id),
+  ];
+  if (ctx.teamId) statements.push(q(ctx.db, 'INSERT INTO task_teams (task_id, team_id) VALUES (?, ?)', id, ctx.teamId));
+  await ctx.db.batch(statements);
+  const task = await broadcastTask(ctx, id);
+  return ok({ task });
+}
+
 async function createTask(ctx, body, userId, { adopting = true } = {}) {
+  if (body?.terminal === true) return createTerminalTask(ctx, body, userId);
   const { title, spec, repoUrl, baseBranch, nodeId, permissionMode, resumeSessionId } = body || {};
   // Which CLI's store the adopted session lives in. Absent = claude, which is
   // all the per-path picker ever offered; the node-wide list (GET
@@ -1872,6 +1924,14 @@ export async function api(ctx, method, pathname, body) {
       const messageAllowed = (method === 'POST' && ['message', 'retry-message', 'seen', 'cancel', 'queued-message'].includes(action))
         || (method === 'DELETE' && action === 'queued-message');
       if (method !== 'GET' && !messageAllowed) return err(403, 'only the task creator can do this');
+    }
+
+    // A terminal-only conversation has no agent behind it: anything that
+    // would drive one is refused rather than queued for a node that will
+    // never answer it.
+    if (method === 'POST' && ['message', 'retry', 'retry-message', 'branch', 'switch-session', 'edit-message'].includes(action)
+      && (await q(ctx.db, "SELECT 1 FROM task_agent_modes WHERE task_id = ? AND mode = 'terminal'", taskId).first())) {
+      return err(409, '这是纯终端对话,没有 agent 可以对话');
     }
 
     // "The user looked at it" — clears this conversation's unread mark (and

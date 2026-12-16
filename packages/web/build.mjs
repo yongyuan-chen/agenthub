@@ -59,7 +59,9 @@ await build({
   entryNames: 'app',
   chunkNames: 'chunk-[hash]',
   define: { 'process.env.NODE_ENV': '"production"' },
-  loader: { '.js': 'jsx' },
+  // .css as text: xterm's stylesheet rides in the terminal's lazy chunk and is
+  // injected on first open (terminal.jsx), not shipped to every page load.
+  loader: { '.js': 'jsx', '.css': 'text' },
   logLevel: 'info',
 });
 

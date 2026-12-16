@@ -252,6 +252,23 @@ export function DraftPane({ onCreated, onClose, maximized, onToggleMaximize, onO
     } catch (e2) { setErr(e2.message); setBusy(false); }
   };
   const send = (e) => { e?.preventDefault(); createNow(); };
+  // A terminal-only conversation: a persistent shell on the picked node, in
+  // the picked directory, no agent and no first message. Node owner only —
+  // the shell runs as that machine's OS user.
+  const canTerminal = !!selectedNode && selectedNode.owner_user_id === userId;
+  const openTerminal = async () => {
+    if (!selectedNode) return;
+    setBusy(true); setErr('');
+    try {
+      const dir = path.trim();
+      const r = await api.createTask({
+        terminal: true, nodeId: selectedNode.id, repoUrl: dir || null,
+        title: `终端 · ${selectedNode.name || selectedNode.id}${dir ? ` · ${dir.split(/[\\/]/).filter(Boolean).pop() || dir}` : ''}`,
+      });
+      upsertTask(r.task); bump();
+      onCreated(r.task.id);
+    } catch (e2) { setErr(e2.message); setBusy(false); }
+  };
 
   const closeOtherPickers = (keep) => {
     if (keep !== 'node') setNodePickerOpen(false);
@@ -455,6 +472,12 @@ export function DraftPane({ onCreated, onClose, maximized, onToggleMaximize, onO
         />
         {err && <div className="err">{err}</div>}
         <div className="draft-empty muted">开始输入,发送第一条消息即可创建对话;或在上面「继续…已有的对话」里接着之前的聊</div>
+        {canTerminal && (
+          <button type="button" className="ghost draft-terminal-btn" disabled={busy} onClick={openTerminal}
+            title="在这台节点的所选目录里开一个不会中断的 shell,不带 agent">
+            💻 打开纯终端{path.trim() ? `(${path.trim()})` : ''}
+          </button>
+        )}
       </div>
 
       <form

@@ -97,6 +97,14 @@ export default {
       return hub().fetch(request);
     }
 
+    // One per open terminal (the 终端 tab / a terminal-only conversation).
+    // Access is decided inside the DO, per task — see core.terminalAccess.
+    if (pathname === '/ws/term') {
+      const userId = await resolveUser(request, url, env);
+      if (!userId) return new Response('unauthorized', { status: 401 });
+      return hub().fetch(withUser(request, userId));
+    }
+
     if (pathname === '/ws/frontend') {
       const userId = await resolveUser(request, url, env);
       if (!userId) return new Response('unauthorized', { status: 401 });

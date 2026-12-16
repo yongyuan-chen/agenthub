@@ -9,6 +9,7 @@ import { cliState, cliVersions } from './cli-upgrade.mjs';
 import { listDir, readFile, writeFile } from './files.mjs';
 import { PROTOCOL_VERSION, EXECUTOR_FEATURES } from '../../shared/protocol.mjs';
 import { detectNativeAuth, resetShellEnvCache } from './native-auth.mjs';
+import { TerminalManager } from './terminal.mjs';
 
 // Which agent CLIs this machine can actually run. The probe itself (and its
 // process-level cache) lives in cli-upgrade.mjs, since the same single
@@ -80,6 +81,18 @@ export class CloudLink {
     this.cloudEvBatch = false;
     this._evQueue = [];
     this._evFlushScheduled = false;
+    this._terminals = null;
+  }
+
+  // Created on first use: probing for tmux/python3/systemd-run spawns a few
+  // processes, which a node nobody opens a terminal on never needs to pay.
+  get terminals() {
+    if (!this._terminals) {
+      this._terminals = new (CloudLink.TerminalManager)((m) => this._send(m), {
+        resolveTaskCwd: (taskId) => this.db.getTask(taskId)?.dir || null,
+      });
+    }
+    return this._terminals;
   }
 
   // Which CLIs on this machine are already logged in / configured on their
@@ -136,6 +149,7 @@ export class CloudLink {
 
   stop() {
     this.stopped = true;
+    this._terminals?.shutdown();
     clearInterval(this.nativeAuthTimer);
     clearInterval(this.hbTimer);
     clearInterval(this.supervisorTimer);
@@ -389,6 +403,13 @@ export class CloudLink {
         this._send({ t: 'list_node_sessions_result', requestId: msg.requestId, sessions: sessions.slice(0, limit) });
         break;
       }
+      // Terminal traffic. Fire-and-forget both ways: output streams back as
+      // term_out, and a lost keystroke is retyped, not replayed.
+      case 'term_attach': this.terminals.attach(msg); break;
+      case 'term_input': this.terminals.input(msg); break;
+      case 'term_resize': this.terminals.resize(msg); break;
+      case 'term_detach': this.terminals.detach(msg); break;
+      case 'term_kill': this.terminals.kill(msg); break;
       case 'read_project_session': {
         const page = externalSessionHistoryPage(msg.sessionId, msg.cwd, this.config.claudeProjectsRoot, {
           before: msg.before == null ? null : {
@@ -480,6 +501,7 @@ export class CloudLink {
 
 // Overridable so tests never spawn the real CLIs or a login shell.
 CloudLink.nativeAuthProbe = detectNativeAuth;
+CloudLink.TerminalManager = TerminalManager;
 // Per {t:'evs'} frame. Well under the WebSocket message cap, and small enough
 // that one batch of D1 writes stays quick on the cloud side.
 CloudLink.EV_BATCH_MAX_ITEMS = 200;

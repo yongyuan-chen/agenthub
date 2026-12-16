@@ -6648,3 +6648,69 @@ test('ev batching: a burst of events reaches the cloud as a few evs frames, stor
   exec.manager.shutdown();
   exec.link.stop();
 });
+
+// ---- 终端: who gets a shell, and terminal-only conversations ----
+
+async function terminalFixture() {
+  const cloud = makeCloud();
+  const now = Date.now();
+  const run = (sql, ...args) => cloud.db.prepare(sql).bind(...args).run();
+  await run('INSERT INTO users (id, username, password_hash, created_at) VALUES (?, ?, ?, ?)', 'user-test', 'alice', 'x', now);
+  await run('INSERT INTO users (id, username, password_hash, created_at) VALUES (?, ?, ?, ?)', 'bob', 'bob', 'x', now);
+  await run('INSERT INTO teams (id, name, created_at) VALUES (?, ?, ?)', 'team-t', '量化', now);
+  for (const u of ['user-test', 'bob']) await run('INSERT INTO team_members (team_id, user_id, role, joined_at) VALUES (?, ?, ?, ?)', 'team-t', u, 'member', now);
+  await run("INSERT INTO nodes (id, token_hash, owner_user_id, status, created_at) VALUES (?, ?, ?, 'online', ?)", 'box', 'h', 'user-test', now);
+  await run('INSERT INTO node_teams (node_id, team_id) VALUES (?, ?)', 'box', 'team-t');
+  return { cloud, now, run };
+}
+
+test('terminal: only the node owner gets a shell, and only on a node that supports it', async () => {
+  const { cloud, now, run } = await terminalFixture();
+  await run(`INSERT INTO tasks (id,title,spec,repo_url,node_id,owner_user_id,status,created_at,updated_at)
+    VALUES (?,?,?,?,?,?,'review',?,?)`, 'shared', 'T', 'x', '/srv/quant', 'box', 'bob', now, now);
+  await run('INSERT INTO task_teams (task_id, team_id) VALUES (?, ?)', 'shared', 'team-t');
+
+  let access = await core.terminalAccess(cloud.ctx, 'user-test', 'shared');
+  assert.match(access.error, /还不支持终端/, 'an old executor would never answer');
+  await run('INSERT INTO node_features (node_id, features, updated_at) VALUES (?, ?, ?)', 'box', JSON.stringify(['terminal']), now);
+
+  access = await core.terminalAccess(cloud.ctx, 'user-test', 'shared');
+  assert.deepEqual(access, { nodeId: 'box', cwd: '/srv/quant' }, 'node owner, sees it through the project');
+  const bob = await core.terminalAccess(cloud.ctx, 'bob', 'shared');
+  assert.match(bob.error, /节点主人/, 'his own conversation, but not his machine: no shell');
+  assert.equal((await core.terminalAccess(cloud.ctx, 'stranger', 'shared')).error, '终端只对节点主人开放:shell 以这台机器上的系统用户身份运行');
+  assert.equal((await core.terminalAccess(cloud.ctx, 'user-test', 'nope')).error, '对话不存在');
+
+  await run(`INSERT INTO tasks (id,title,spec,repo_url,node_id,owner_user_id,status,created_at,updated_at)
+    VALUES (?,?,?,?,?,?,'review',?,?)`, 'bobs-private', 'T', 'x', 'https://github.com/x/y', 'box', 'bob', now, now);
+  assert.equal((await core.terminalAccess(cloud.ctx, 'user-test', 'bobs-private')).error, '对话不存在',
+    'owning the node does not reveal a conversation you cannot see');
+});
+
+test('terminal-only conversation: node owner only, nothing dispatched, refuses agent actions', async () => {
+  const { cloud, now, run } = await terminalFixture();
+  const ctxT = { ...cloud.ctx, teamId: 'team-t' };
+  let res = await core.api(ctxT, 'POST', '/api/tasks', { terminal: true, nodeId: 'box', repoUrl: '/srv/quant' });
+  assert.equal(res.status, 409, 'node not upgraded yet');
+  await run('INSERT INTO node_features (node_id, features, updated_at) VALUES (?, ?, ?)', 'box', JSON.stringify(['terminal']), now);
+
+  const sent = [];
+  const realSend = cloud.ctx.sendToNode;
+  ctxT.sendToNode = (nodeId, msg) => { sent.push(msg); return realSend(nodeId, msg); };
+  res = await core.api(ctxT, 'POST', '/api/tasks', { terminal: true, nodeId: 'box', repoUrl: '/srv/quant' });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  const task = res.body.task;
+  assert.equal(task.agent_mode, 'terminal');
+  assert.equal(task.status, 'idle');
+  assert.equal(task.title, '终端 · box');
+  assert.equal(sent.length, 0, 'no start_task: there is no agent to start');
+  const listed = await core.api(ctxT, 'GET', '/api/tasks', {});
+  assert.ok(listed.body.tasks.some(t => t.id === task.id && t.agent_mode === 'terminal'), 'shows up in the project like any conversation');
+
+  const msg = await core.api(ctxT, 'POST', `/api/tasks/${task.id}/message`, { text: 'hi' });
+  assert.equal(msg.status, 409);
+  assert.match(msg.body.error, /纯终端/);
+
+  const bob = await core.api({ ...ctxT, userId: 'bob' }, 'POST', '/api/tasks', { terminal: true, nodeId: 'box' });
+  assert.equal(bob.status, 403, 'a project member on someone else\'s node gets no shell');
+});
