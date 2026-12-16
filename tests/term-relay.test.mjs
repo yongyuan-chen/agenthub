@@ -10,6 +10,11 @@ test('locationHintFor: the node region picks the relay DO placement', () => {
   assert.equal(locationHintFor({ continent: 'NA', longitude: '-74' }), 'enam');
   assert.equal(locationHintFor({ continent: 'T1' }), null);
   assert.equal(locationHintFor(undefined), null);
+  // The entry data center wins over IP location: a mainland-China node
+  // whose traffic enters at Seattle gets its relay on the US west coast.
+  assert.equal(locationHintFor({ colo: 'SEA', continent: 'AS' }), 'wnam');
+  assert.equal(locationHintFor({ colo: 'HKG', continent: 'AS' }), 'apac');
+  assert.equal(locationHintFor({ colo: 'ZZZ', continent: 'EU' }), 'weur', 'unknown colo: continent');
 });
 
 test('executor: a relay term_attach opens its own socket, streams that terminal over it, and drops it on detach', async () => {

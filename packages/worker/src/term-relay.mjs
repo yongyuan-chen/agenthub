@@ -13,8 +13,29 @@
 
 const RETRY_MS = 5000;
 
-// request.cf → Durable Object location hint.
+// Cloudflare data centers (IATA codes, as in request.cf.colo) by Durable
+// Object region — the common ones; anything else falls back to the client's
+// continent below.
+const COLO_REGIONS = {
+  apac: 'HKG SIN NRT KIX ICN TPE BKK KUL MNL SGN HAN CGK BOM DEL MAA BLR HYD CCU DAC CMB KHI ISB FUK OKA',
+  oc: 'SYD MEL BNE PER ADL AKL CHC',
+  wnam: 'SEA SJC LAX SFO PDX PHX LAS SLC DEN YVR SAN',
+  enam: 'IAD EWR JFK ATL ORD DFW IAH MIA BOS CLT MSP DTW PHL YYZ YUL MCI',
+  weur: 'AMS LHR FRA CDG MAD MRS BRU DUB ZRH MXP MAN LIS BCN MUC DUS HAM CPH ARN OSL',
+  eeur: 'WAW PRG VIE BUD OTP SOF HEL ATH IST KBP RIX VNO TLL',
+  sam: 'GRU GIG EZE SCL BOG LIM',
+  afr: 'JNB CPT NBO LOS CAI',
+  me: 'DXB DOH BAH TLV RUH JED KWI MCT AMM',
+};
+const REGION_BY_COLO = new Map(Object.entries(COLO_REGIONS).flatMap(([r, list]) => list.split(' ').map(c => [c, r])));
+
+// request.cf → Durable Object location hint. The data center the node's
+// traffic actually enters Cloudflare at wins over where its IP is: found
+// live, mainland-China nodes geolocate to Asia but connect through Seattle,
+// and a relay put "in Asia" for them would add a Pacific round trip.
 export function locationHintFor(cf) {
+  const byColo = REGION_BY_COLO.get(String(cf?.colo || '').toUpperCase());
+  if (byColo) return byColo;
   switch (cf?.continent) {
     case 'AS': return 'apac';
     case 'OC': return 'oc';
