@@ -8,6 +8,7 @@ import { AppShell } from './shell.jsx';
 import { SupervisorPage } from './supervisor.jsx';
 import { OnboardingModal, useSetupStatus } from './onboarding.jsx';
 import { ConnectPage } from './connect.jsx';
+import { recordProjectOpen } from './project-order.js';
 
 function useStore() {
   return useSyncExternalStore(subscribe, getVersion);
@@ -221,6 +222,7 @@ function App() {
   // state, same as before.
   const switchTeam = (teamId) => {
     if (state.activeTeamId === teamId) return;
+    recordProjectOpen(teamId);
     state.activeTeamId = teamId;
     if (teamId) localStorage.setItem(ACTIVE_TEAM_KEY, teamId);
     else localStorage.removeItem(ACTIVE_TEAM_KEY);

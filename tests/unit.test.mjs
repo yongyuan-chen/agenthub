@@ -257,3 +257,18 @@ test('claudeContextWindow: the main model entry wins, else the largest; contextW
   assert.equal(claudeContextWindow({ m: { contextWindow: 'x' } }, 'm'), null);
   assert.equal(claudeContextWindow(undefined, 'm'), null);
 });
+
+test('project tabs: most-opened first, recent opens outweigh old ones, ties keep their order', async () => {
+  const { recordProjectOpen, loadProjectScores, orderProjectIds } = await import('../packages/web/src/project-order.js');
+  const mem = new Map();
+  const storage = { getItem: k => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v) };
+  const day = 24 * 3600_000, now = 100 * day;
+  assert.deepEqual(orderProjectIds([null, 'a', 'b', 'c'], {}, now), [null, 'a', 'b', 'c'], 'nothing opened yet: unchanged');
+  for (let i = 0; i < 3; i++) recordProjectOpen('c', now - 1000, storage);
+  recordProjectOpen('b', now - 1000, storage);
+  for (let i = 0; i < 6; i++) recordProjectOpen('a', now - 60 * day, storage); // lots, but two months ago
+  recordProjectOpen(null, now - 2000, storage);
+  assert.deepEqual(orderProjectIds([null, 'a', 'b', 'c'], loadProjectScores(storage), now), ['c', 'b', null, 'a']);
+  mem.set('agenthub_project_opens', '{broken');
+  assert.deepEqual(orderProjectIds(['x', 'y'], loadProjectScores(storage), now), ['x', 'y'], 'corrupt storage is ignored');
+});

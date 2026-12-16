@@ -1,4 +1,4 @@
-import React, { useRef, useState, useEffect } from 'react';
+import React, { useRef, useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from './api.js';
 import { state, bump, taskInScope, cacheForScope, scopeKeyOf, isTaskUnread, unreadForScope, runningForScope } from './store.js';
@@ -6,7 +6,7 @@ import { STATUS_META, AddNodeModal, ArchivedModal, NodeManageModal, ProjectMembe
 import { fmtAge, fmtDuration } from './format.js';
 import { RUNNING_STATUSES, elapsedOf, useNow } from './elapsed.js';
 import { ModalBackdrop } from './modal.jsx';
-
+import { loadProjectScores, orderProjectIds } from './project-order.js';
 // A conversation can be shared with several projects at once — toggling one
 // checkbox adds/removes just that association. Same reasoning as
 // NodeManageModal's move(): no live "removed from old scope" push reaches a
@@ -90,20 +90,38 @@ function TeamSwitcher({ onSwitchTeam, onManageMembers, onCreateProject }) {
   useEffect(() => {
     navRef.current?.querySelector('button.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [state.activeTeamId, state.teams.length]);
+  // Most-opened first (project-order.js). Recomputed only when the set of
+  // projects changes — not on every switch — so the tab just clicked never
+  // jumps out from under the pointer; the new order shows next page load.
+  const idsKey = state.teams.map(t => t.id).join(',');
+  const orderedIds = useMemo(
+    () => orderProjectIds([null, ...state.teams.map(t => t.id)], loadProjectScores()),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [idsKey],
+  );
+  const teamById = new Map(state.teams.map(t => [t.id, t]));
   return (
     <div className="team-switcher-row">
     <nav className="tabs team-switcher" ref={navRef}>
-      <button
-        type="button" className={!state.activeTeamId ? 'active' : ''}
-        onClick={() => onSwitchTeam(null)}
-      >个人{dot(null)}{running(null)}</button>
-      {state.teams.map(t => (
-        <button
-          key={t.id} type="button" className={state.activeTeamId === t.id ? 'active' : ''}
-          onClick={() => onSwitchTeam(t.id)}
-          title={t.kind === 'multi' ? '多 agent 编排项目' : undefined}
-        >{t.name}{t.kind === 'multi' && <span className="kind-badge">多</span>}{dot(t.id)}{running(t.id)}</button>
-      ))}
+      {orderedIds.map(id => {
+        if (id === null) {
+          return (
+            <button
+              key="personal" type="button" className={!state.activeTeamId ? 'active' : ''}
+              onClick={() => onSwitchTeam(null)}
+            >个人{dot(null)}{running(null)}</button>
+          );
+        }
+        const t = teamById.get(id);
+        if (!t) return null;
+        return (
+          <button
+            key={t.id} type="button" className={state.activeTeamId === t.id ? 'active' : ''}
+            onClick={() => onSwitchTeam(t.id)}
+            title={t.kind === 'multi' ? '多 agent 编排项目' : undefined}
+          >{t.name}{t.kind === 'multi' && <span className="kind-badge">多</span>}{dot(t.id)}{running(t.id)}</button>
+        );
+      })}
     </nav>
       {/* Outside the scrolling strip, so they never scroll away with it:
           beside it on a phone, on a line above it on desktop (styles.css). */}
