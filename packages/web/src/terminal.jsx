@@ -1,5 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { getToken } from './api.js';
+import { Predictor } from './term-predict.js';
+
+const LOCAL_ECHO_KEY = 'agenthub_term_local_echo';
 
 // The 终端 tab and terminal-only conversations. xterm.js is loaded on first
 // open (it and its stylesheet are ~300KB, and most sessions never open a
@@ -52,6 +55,17 @@ export function TerminalView({ taskId, active = true }) {
   const [exited, setExited] = useState(false);
   const exitedRef = useRef(false);
   const api = useRef({});
+  // 本地回显 (term-predict.js): on unless turned off, remembered per browser.
+  const [localEcho, setLocalEcho] = useState(() => localStorage.getItem(LOCAL_ECHO_KEY) !== '0');
+  const localEchoRef = useRef(localEcho);
+  const predictorRef = useRef(null);
+  const toggleLocalEcho = () => {
+    const on = !localEchoRef.current;
+    localEchoRef.current = on;
+    setLocalEcho(on);
+    localStorage.setItem(LOCAL_ECHO_KEY, on ? '1' : '0');
+    predictorRef.current?.setEnabled(on);
+  };
 
   useEffect(() => {
     let disposed = false;
@@ -74,8 +88,9 @@ export function TerminalView({ taskId, active = true }) {
       socket.onmessage = (e) => {
         let msg; try { msg = JSON.parse(e.data); } catch { return; }
         if (msg.t === 'term_out') {
-          if (msg.reset) term.reset();
-          term.write(fromB64(msg.data));
+          if (msg.reset) { predictorRef.current?.reset(); term.reset(); }
+          const bytes = fromB64(msg.data);
+          if (predictorRef.current) predictorRef.current.onOutput(bytes); else term.write(bytes);
         } else if (msg.t === 'term_state') {
           if (msg.error) { denied = true; setStatus({ phase: 'error', error: msg.error }); return; }
           if (msg.offline) { setStatus(s => ({ ...s, offline: true })); return; }
@@ -108,9 +123,14 @@ export function TerminalView({ taskId, active = true }) {
       fit = new FitAddon();
       term.loadAddon(fit);
       term.open(hostRef.current);
+      predictorRef.current = new Predictor(term);
+      predictorRef.current.setEnabled(localEchoRef.current);
       try { fit.fit(); } catch { /* hidden on first paint */ }
       term.onData((d) => {
         if (exitedRef.current) { exitedRef.current = false; setExited(false); send({ t: 'attach' }); return; }
+        // Drawn locally first when it's safe to guess (term-predict.js) —
+        // the node's echo is a full round trip away.
+        if (ws?.readyState === 1) predictorRef.current?.onInput(d);
         send({ t: 'in', d: toB64(d) });
       });
       const refit = () => {
@@ -130,6 +150,8 @@ export function TerminalView({ taskId, active = true }) {
 
     return () => {
       disposed = true;
+      predictorRef.current?.reset();
+      predictorRef.current = null;
       clearTimeout(retryTimer); clearTimeout(resizeTimer);
       observer?.disconnect();
       try { ws?.close(); } catch { /* gone */ }
@@ -153,6 +175,10 @@ export function TerminalView({ taskId, active = true }) {
         <i className={`dot ${status.phase === 'connected' && !status.offline ? 'online' : ''}`} />
         <span className="terminal-status">{line}</span>
         {status.cwd && <span className="muted terminal-cwd">{status.cwd}</span>}
+        <button type="button" className="ghost" onClick={toggleLocalEcho}
+          title="打字时先在本地显示,不等节点回显(节点的真实输出到达后自动校正);全屏程序、密码提示等场景会自动停用">
+          本地回显:{localEcho ? '开' : '关'}
+        </button>
         {status.phase === 'connected' && !exited && (
           <button type="button" className="ghost" title="结束这个 shell 并重新开一个"
             onClick={() => { if (confirm('结束当前 shell(里面正在运行的程序会被终止)并重新打开?')) api.current.kill?.(); }}>

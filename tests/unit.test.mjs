@@ -272,3 +272,15 @@ test('project tabs: most-opened first, recent opens outweigh old ones, ties keep
   mem.set('agenthub_project_opens', '{broken');
   assert.deepEqual(orderProjectIds(['x', 'y'], loadProjectScores(storage), now), ['x', 'y'], 'corrupt storage is ignored');
 });
+
+test('terminal local echo: which typed-ahead characters the real output already echoed', async () => {
+  const { confirmedCount } = await import('../packages/web/src/term-predict.js');
+  assert.equal(confirmedCount('abc', 'abc'), 3);
+  assert.equal(confirmedCount('abc', 'a'), 1, 'the rest is still in flight');
+  assert.equal(confirmedCount('ls', '\x1b[32ml\x1b[0m\x1b[32ms\x1b[0m'), 2, 'colors (zsh highlighting) stripped first');
+  assert.equal(confirmedCount('abc', 'xyz'), 0);
+  // Leans towards "already echoed" on purpose: over-counting only means a
+  // character shows one round trip later; under-counting would draw it twice.
+  assert.equal(confirmedCount('abc', 'unrelated output'), 1);
+  assert.equal(confirmedCount('中文', '中文'), 2);
+});
