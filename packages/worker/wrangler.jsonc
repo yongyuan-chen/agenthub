@@ -28,12 +28,14 @@
       // One instance per user, named by user id (see index.mjs's /supervisor
       // route). Holds that user's supervisor chat history, auto-approval
       // setting and audit log in its own SQLite storage.
-      { "name": "SUPERVISOR", "class_name": "SupervisorAgent" }
+      { "name": "SUPERVISOR", "class_name": "SupervisorAgent" },
+      { "name": "TERM_RELAY", "class_name": "TermRelay" }
     ]
   },
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["Hub"] },
-    { "tag": "v2", "new_sqlite_classes": ["SupervisorAgent"] }
+    { "tag": "v2", "new_sqlite_classes": ["SupervisorAgent"] },
+    { "tag": "v3", "new_sqlite_classes": ["TermRelay"] }
   ],
   "d1_databases": [
     {

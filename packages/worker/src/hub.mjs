@@ -4,7 +4,8 @@
 import * as core from './hub-core.mjs';
 import { refreshCliVersions } from './cli-releases.mjs';
 import { pushAll } from './push.mjs';
-import { sha256Hex, ulid } from '../../shared/protocol.mjs';
+import { sha256Hex, ulid, FEATURE_TERMINAL_RELAY } from '../../shared/protocol.mjs';
+import { locationHintFor } from './term-relay.mjs';
 
 const HEARTBEAT_TIMEOUT_MS = 60_000;
 const ALARM_PERIOD_MS = 30_000;
@@ -181,6 +182,26 @@ export class Hub {
       return new Response(null, { status: 101, webSocket: pair[0] });
     }
 
+    // Internal (worker → Hub, and TermRelay → Hub stub calls only: the worker
+    // never forwards an outside request to an /internal path).
+    if (url.pathname === '/internal/term-auth') {
+      // Can this user open this task's terminal, and through a relay?
+      const taskId = url.searchParams.get('task') || '';
+      const access = await core.terminalAccess(this.ctx(userId), userId, taskId);
+      if (access.error) return Response.json({ relay: false });
+      const relay = await core.nodeSupports(this.env.DB, access.nodeId, FEATURE_TERMINAL_RELAY);
+      const nodeWs = this.state.getWebSockets(`node:${access.nodeId}`)[0];
+      const locationHint = (nodeWs?.deserializeAttachment() || {}).locationHint || null;
+      return Response.json({ relay, nodeId: access.nodeId, cwd: access.cwd, locationHint });
+    }
+    if (url.pathname === '/internal/term-open' && request.method === 'POST') {
+      const info = await request.json();
+      const sent = this.ctx().sendToNode(info.nodeId, {
+        t: 'term_attach', taskId: info.taskId, cwd: info.cwd ?? null, cols: info.cols, rows: info.rows, relay: true,
+      });
+      return Response.json({ sent });
+    }
+
     if (url.pathname === '/ws/executor') {
       const nodeId = url.searchParams.get('node') || '';
       const token = url.searchParams.get('token') || '';
@@ -190,7 +211,8 @@ export class Hub {
       }
       const pair = new WebSocketPair();
       this.state.acceptWebSocket(pair[1], [`node:${nodeId}`, 'node']);
-      pair[1].serializeAttachment({ kind: 'node', nodeId });
+      // Where the node is, for placing its terminals' relay DOs near it.
+      pair[1].serializeAttachment({ kind: 'node', nodeId, locationHint: locationHintFor(request.cf) });
       await this.ensureAlarm();
       return new Response(null, { status: 101, webSocket: pair[0] });
     }

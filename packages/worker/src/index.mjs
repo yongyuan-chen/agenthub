@@ -2,6 +2,9 @@
 // single Hub Durable Object; everything else is served from static assets.
 export { Hub } from './hub.mjs';
 export { SupervisorAgent } from './supervisor.mjs';
+export { TermRelay } from './term-relay.mjs';
+import { locationHintFor } from './term-relay.mjs';
+import { sha256Hex } from '../../shared/protocol.mjs';
 import { getAgentByName } from 'agents';
 import * as accounts from './accounts.mjs';
 import * as nodeAuth from './node-auth.mjs';
@@ -102,7 +105,42 @@ export default {
     if (pathname === '/ws/term') {
       const userId = await resolveUser(request, url, env);
       if (!userId) return new Response('unauthorized', { status: 401 });
-      return hub().fetch(withUser(request, userId));
+      // Authorized once by the Hub; then, if the node can, the stream itself
+      // goes through a relay DO near the node (term-relay.mjs) instead of
+      // the Hub — measured ~500ms per keystroke from Asia via the Hub.
+      // Anything else (refused, an older node) takes the Hub path, which
+      // also reports the refusal to the browser.
+      const taskId = url.searchParams.get('task') || '';
+      let auth = { relay: false };
+      try {
+        const r = await hub().fetch(new Request(`${url.origin}/internal/term-auth?task=${encodeURIComponent(taskId)}`, { headers: { 'x-agenthub-user': userId } }));
+        auth = await r.json();
+      } catch { /* fall back to the Hub path */ }
+      if (!auth.relay) return hub().fetch(withUser(request, userId));
+      const relay = env.TERM_RELAY.get(env.TERM_RELAY.idFromName(taskId), auth.locationHint ? { locationHint: auth.locationHint } : undefined);
+      const headers = new Headers(request.headers);
+      headers.set('x-term-role', 'browser');
+      headers.set('x-term-meta', JSON.stringify({ taskId, nodeId: auth.nodeId, cwd: auth.cwd ?? null }));
+      return relay.fetch(new Request(request, { headers }));
+    }
+
+    // The node's own connection for one terminal (it opens it on a
+    // term_attach with relay:true). Same token check as /ws/executor, plus:
+    // the terminal's conversation must be on this node.
+    if (pathname === '/ws/term-node') {
+      const nodeId = url.searchParams.get('node') || '';
+      const token = url.searchParams.get('token') || '';
+      const taskId = url.searchParams.get('task') || '';
+      const node = await env.DB.prepare('SELECT token_hash FROM nodes WHERE id = ?').bind(nodeId).first();
+      if (!node || node.token_hash !== await sha256Hex(token)) return new Response('unauthorized node', { status: 401 });
+      const task = await env.DB.prepare('SELECT node_id FROM tasks WHERE id = ?').bind(taskId).first();
+      if (!task || task.node_id !== nodeId) return new Response('not this node\'s terminal', { status: 403 });
+      const hint = locationHintFor(request.cf);
+      const relay = env.TERM_RELAY.get(env.TERM_RELAY.idFromName(taskId), hint ? { locationHint: hint } : undefined);
+      const headers = new Headers(request.headers);
+      headers.set('x-term-role', 'node');
+      headers.set('x-term-meta', JSON.stringify({ taskId, nodeId }));
+      return relay.fetch(new Request(request, { headers }));
     }
 
     if (pathname === '/ws/frontend') {

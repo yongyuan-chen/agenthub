@@ -210,7 +210,7 @@ function imageBatchError(images) {
 // Whether a node has told us it supports a given fine-grained feature. No row
 // (or a node that predates the feature) answers false — every caller treats
 // that as "do the older, safer thing", never as a reason to refuse work.
-async function nodeSupports(db, nodeId, feature) {
+export async function nodeSupports(db, nodeId, feature) {
   const row = await q(db, 'SELECT features FROM node_features WHERE node_id = ?', nodeId).first();
   if (!row) return false;
   try {

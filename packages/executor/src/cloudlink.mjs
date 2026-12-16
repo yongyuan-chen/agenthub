@@ -82,17 +82,71 @@ export class CloudLink {
     this._evQueue = [];
     this._evFlushScheduled = false;
     this._terminals = null;
+    this._termRelays = new Map();   // taskId -> { ws, open, pending }
   }
 
   // Created on first use: probing for tmux/python3/systemd-run spawns a few
   // processes, which a node nobody opens a terminal on never needs to pay.
   get terminals() {
     if (!this._terminals) {
-      this._terminals = new (CloudLink.TerminalManager)((m) => this._send(m), {
+      // A terminal with an open relay connection streams over that;
+      // anything else goes the classic way, through the Hub.
+      this._terminals = new (CloudLink.TerminalManager)((m) => this._termSend(m), {
         resolveTaskCwd: (taskId) => this.db.getTask(taskId)?.dir || null,
       });
     }
     return this._terminals;
+  }
+
+  _termSend(m) {
+    const r = m.taskId && this._termRelays.get(m.taskId);
+    if (r?.open) {
+      try { r.ws.send(JSON.stringify(m)); return true; } catch { /* fall through */ }
+    }
+    return this._send(m);
+  }
+
+  // term_attach with relay:true — open (or reuse) this terminal's own
+  // connection to its relay DO near this machine (worker /ws/term-node), and
+  // attach once it's up. Keystrokes then never touch the Hub, which may be
+  // on another continent (measured ~500ms per keystroke from Asia).
+  _termAttachViaRelay(msg) {
+    const { taskId } = msg;
+    const existing = this._termRelays.get(taskId);
+    if (existing?.open) { this.terminals.attach(msg); return; }
+    if (existing) { existing.pending = msg; return; }
+    const base = this.config.cloudUrl.replace(/^http/, 'ws').replace(/\/$/, '');
+    const url = `${base}/ws/term-node?node=${encodeURIComponent(this.config.nodeId)}&token=${encodeURIComponent(this.config.nodeToken)}&task=${encodeURIComponent(taskId)}`;
+    let ws;
+    try { ws = this.makeSocket(url); } catch { this.terminals.attach(msg); return; }
+    const r = { ws, open: false, pending: msg };
+    this._termRelays.set(taskId, r);
+    const gone = () => {
+      clearTimeout(r.timer);
+      if (this._termRelays.get(taskId) === r) this._termRelays.delete(taskId);
+    };
+    // The relay keeps asking while a viewer waits, so a connection that never
+    // comes up is simply dropped and retried on its next term_attach.
+    r.timer = setTimeout(() => { if (!r.open) { try { ws.close(); } catch { /* */ } gone(); } }, 10_000);
+    ws.onopen = () => { r.open = true; clearTimeout(r.timer); this.terminals.attach(r.pending); };
+    ws.onmessage = (e) => {
+      let m; try { m = JSON.parse(typeof e.data === 'string' ? e.data : String(e.data)); } catch { return; }
+      const withTask = { ...m, taskId };
+      switch (m.t) {
+        case 'term_input': this.terminals.input(withTask); break;
+        case 'term_resize': this.terminals.resize(withTask); break;
+        case 'term_kill': this.terminals.kill(withTask); break;
+        case 'term_attach': this.terminals.attach(withTask); break;
+        case 'term_detach':
+          // Nobody watching: the shell stays, the relay connection goes.
+          this.terminals.detach(withTask);
+          gone();
+          try { ws.close(); } catch { /* */ }
+          break;
+      }
+    };
+    ws.onclose = gone;
+    ws.onerror = () => { try { ws.close(); } catch { /* */ } gone(); };
   }
 
   // Which CLIs on this machine are already logged in / configured on their
@@ -149,6 +203,8 @@ export class CloudLink {
 
   stop() {
     this.stopped = true;
+    for (const r of this._termRelays.values()) { try { r.ws.close(); } catch { /* */ } }
+    this._termRelays.clear();
     this._terminals?.shutdown();
     clearInterval(this.nativeAuthTimer);
     clearInterval(this.hbTimer);
@@ -405,7 +461,7 @@ export class CloudLink {
       }
       // Terminal traffic. Fire-and-forget both ways: output streams back as
       // term_out, and a lost keystroke is retyped, not replayed.
-      case 'term_attach': this.terminals.attach(msg); break;
+      case 'term_attach': if (msg.relay) this._termAttachViaRelay(msg); else this.terminals.attach(msg); break;
       case 'term_input': this.terminals.input(msg); break;
       case 'term_resize': this.terminals.resize(msg); break;
       case 'term_detach': this.terminals.detach(msg); break;

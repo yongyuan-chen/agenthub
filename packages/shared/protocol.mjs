@@ -227,9 +227,13 @@ export const FEATURE_NODE_SESSIONS = 'node-sessions';
 // persistent shell (see executor/src/terminal.mjs). An older node would leave
 // the 终端 tab spinning forever, so the cloud refuses it instead.
 export const FEATURE_TERMINAL = 'terminal';
+// Opens its own connection per terminal to a relay DO near this machine
+// (term_attach with relay:true), so keystrokes skip the far-away Hub.
+export const FEATURE_TERMINAL_RELAY = 'terminal-relay';
 export const EXECUTOR_FEATURES = [
   FEATURE_MESSAGE_ACK, FEATURE_TASK_IMAGES, FEATURE_FILE_IO, FEATURE_SESSION_FORK, FEATURE_CLI_UPGRADE,
   FEATURE_MULTI_AGENT, FEATURE_MESSAGE_REWIND, FEATURE_NATIVE_AUTH, FEATURE_NODE_SESSIONS, FEATURE_TERMINAL,
+  FEATURE_TERMINAL_RELAY,
 ];
 
 // Caps for the file browser, shared so the executor and the cloud agree.
