@@ -12,7 +12,7 @@
 // ~/.agenthub/code-server/<version>/), started on demand, left running
 // across executor restarts (the next executor adopts it through its pid
 // file), and stopped after a while with no tab open.
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -129,10 +129,13 @@ export class CodeServer {
       // read as an extension id).
       const vsix = path.join(this.home, file);
       fs.renameSync(tmp, vsix);
-      const r = spawnSync(this.bin, ['--config', this.configFile, '--user-data-dir', this.userDataDir, '--extensions-dir', this.extensionsDir, '--install-extension', vsix],
-        { encoding: 'utf8', timeout: 300_000, env: { ...process.env, NODE_OPTIONS: '' } });
+      // Asynchronously: this takes many seconds, and a blocked event loop
+      // starves every socket this executor holds (found live: the editor's
+      // tunnel dropped mid-install).
+      const r = await runAsync(this.bin, ['--config', this.configFile, '--user-data-dir', this.userDataDir, '--extensions-dir', this.extensionsDir, '--install-extension', vsix],
+        { env: { ...process.env, NODE_OPTIONS: '' }, timeoutMs: 300_000 });
       fs.rmSync(vsix, { force: true });
-      if (r.status !== 0) throw new Error(`安装 ${ext.id} 失败: ${(r.stderr || r.stdout || r.error?.message || '').trim().slice(0, 200)}`);
+      if (r.status !== 0) throw new Error(`安装 ${ext.id} 失败: ${r.output.trim().slice(0, 200)}`);
       console.log(`[vscode] installed ${ext.id} ${ext.version}`);
     }
     this.extProgress = null;
@@ -253,8 +256,8 @@ export class CodeServer {
     const stage = `${this.dir}.extract-${process.pid}`;
     fs.rmSync(stage, { recursive: true, force: true });
     fs.mkdirSync(stage, { recursive: true });
-    const r = spawnSync('tar', ['-xzf', tmp, '-C', stage, '--strip-components=1'], { encoding: 'utf8' });
-    if (r.status !== 0) { fs.rmSync(stage, { recursive: true, force: true }); throw new Error(`解压失败: ${(r.stderr || r.error?.message || '').trim().slice(0, 200)}`); }
+    const r = await runAsync('tar', ['-xzf', tmp, '-C', stage, '--strip-components=1']);
+    if (r.status !== 0) { fs.rmSync(stage, { recursive: true, force: true }); throw new Error(`解压失败: ${r.output.trim().slice(0, 200)}`); }
     if (!fs.existsSync(path.join(stage, 'bin', 'code-server'))) throw new Error('安装包内容不对(缺 bin/code-server)');
     fs.rmSync(this.dir, { recursive: true, force: true });
     fs.renameSync(stage, this.dir);
@@ -493,7 +496,19 @@ export class VscodeLink {
   // {t:'vscode_connect'}: the relay has a tab waiting for us.
   connect() {
     this.lastUse = Date.now();
-    if (this.ws) return;
+    // The relay only asks when it has no connection from us, so a socket we
+    // still hold is dead even if it never said so (undici doesn't always
+    // deliver close) — replace it rather than wait on it forever.
+    if (this.ws) {
+      const stale = this.ws;
+      if (!this.open && Date.now() - (this._connectingSince || 0) < 15_000) return; // still connecting
+      this.ws = null;
+      this.open = false;
+      clearInterval(this.pingTimer);
+      try { stale.close(); } catch { /* */ }
+      for (const id of [...this.streams.keys()]) this._drop(id);
+    }
+    this._connectingSince = Date.now();
     let ws;
     try { ws = this.makeSocket(this.url()); } catch (e) { console.warn('[vscode] connect failed:', e.message); return; }
     ws.binaryType = 'arraybuffer';
@@ -673,6 +688,19 @@ export class VscodeLink {
     });
     req.end();
   }
+}
+
+function runAsync(cmd, args, { env, timeoutMs = 600_000 } = {}) {
+  return new Promise((resolve) => {
+    let output = '';
+    let child;
+    try { child = spawn(cmd, args, { env, stdio: ['ignore', 'pipe', 'pipe'] }); } catch (e) { resolve({ status: -1, output: e.message }); return; }
+    const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
+    child.stdout.on('data', d => { output += d; });
+    child.stderr.on('data', d => { output += d; });
+    child.on('error', e => { output += e.message; });
+    child.on('close', (code) => { clearTimeout(timer); resolve({ status: code ?? -1, output }); });
+  });
 }
 
 function existingDir(p) {

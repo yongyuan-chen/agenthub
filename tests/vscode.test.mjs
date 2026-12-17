@@ -210,3 +210,25 @@ test('vscode: dist proxy serves only the pinned files', async () => {
   assert.equal(distSource('Anthropic.claude-code-0.0.1@linux-x64.vsix'), null);
   assert.equal(distSource('evil.tar.gz'), null);
 });
+
+test('vscode link: a connect request replaces a socket that died without saying so', () => {
+  const made = [];
+  const link = new VscodeLink({
+    config: { cloudUrl: 'https://hub.example', nodeId: 'n1', nodeToken: 't' },
+    codeServer: { state: 'ready', ensure: async () => {}, stop() {} },
+    makeSocket: (url) => { const s = { url, closed: false, send() {}, close() { this.closed = true; } }; made.push(s); return s; },
+  });
+  link.connect();
+  link.connect();
+  assert.equal(made.length, 1, 'still connecting: left alone');
+  made[0].onopen();
+  link.streams.set('x', { kind: 'http', req: null, res: null });
+  // The relay asks again: it has no connection from us, so ours is dead.
+  link.connect();
+  assert.equal(made.length, 2);
+  assert.equal(made[0].closed, true);
+  assert.equal(link.streams.size, 0, 'streams on the dead socket are dropped');
+  made[0].onclose?.();
+  assert.equal(link.ws, made[1], 'a late close from the old socket changes nothing');
+  link.stop();
+});
