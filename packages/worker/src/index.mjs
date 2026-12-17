@@ -54,7 +54,7 @@ async function vscodeHost(request, env, url) {
   // instead of pulling ~10MB through the node's uplink on every page load.
   const st = request.method === 'GET' && url.pathname.match(STATIC_RE);
   const cache = caches.default;
-  const key = st && new Request(`https://vscode-static.cache/${st[1]}${url.search}`, { headers: { 'accept-encoding': request.headers.get('accept-encoding') || '' } });
+  const key = st && new Request(`https://vscode-static.cache/v2/${st[1]}${url.search}`);
   if (key) {
     const hit = await cache.match(key);
     if (hit) return hit;
@@ -65,14 +65,40 @@ async function vscodeHost(request, env, url) {
   const res = await relay.fetch(new Request(request, { headers }));
   if (key && res.status === 200 && res.body) {
     const [a, b] = res.body.tee();
+    // Reading the body here decodes it (the relay passes code-server's gzip
+    // through untouched), so it's stored plain; the edge compresses again on
+    // the way out.
     const h = new Headers(res.headers);
     h.set('cache-control', 'public, max-age=31536000, immutable');
     h.delete('set-cookie');
-    const enc = h.get('content-encoding') ? 'manual' : 'automatic';
-    await cache.put(key, new Response(b, { status: 200, headers: h, encodeBody: enc })).catch(() => {});
-    return new Response(a, { status: 200, headers: h, encodeBody: enc });
+    h.delete('content-encoding');
+    await cache.put(key, new Response(b, { status: 200, headers: h })).catch(() => {});
+    return new Response(a, { status: 200, headers: h });
   }
   return res;
+}
+
+// 「VS Code」: authorize (Hub: node owner, node supports it), then leave a
+// one-time ticket with the node's relay for the new tab to redeem.
+async function openVscode(request, env, url) {
+  const hub = () => env.HUB.get(env.HUB.idFromName('hub'));
+  const userId = await resolveUser(request, url, env);
+  if (!userId) return Response.json({ ok: false, error: 'unauthorized' }, { status: 401 });
+  let body = {};
+  try { body = await request.json(); } catch { /* empty */ }
+  const q = new URLSearchParams({ task: body.taskId || '', node: body.nodeId || '' });
+  const authRes = await hub().fetch(new Request(`${url.origin}/internal/vscode-auth?${q}`, { headers: { 'x-agenthub-user': userId } }));
+  const authText = await authRes.text();
+  let auth;
+  try { auth = JSON.parse(authText); } catch { throw new Error(`hub ${authRes.status} ${url.origin}/internal/vscode-auth?${q}: ${authText.slice(0, 100)}`); }
+  if (auth.error) return Response.json({ ok: false, error: auth.error }, { status: 403 });
+  const ticket = crypto.randomUUID().replace(/-/g, '') + crypto.randomUUID().replace(/-/g, '');
+  await vscodeRelay(env, auth.nodeId, auth.locationHint).fetch('https://relay/ticket', {
+    method: 'POST', headers: { 'x-vs-role': 'ticket' },
+    body: JSON.stringify({ ticket, userId, nodeId: auth.nodeId, taskId: body.taskId || '', cwd: auth.cwd || '' }),
+  });
+  const origin = env.VSCODE_ORIGIN || `${url.protocol}//vs.${url.host}`;
+  return Response.json({ ok: true, url: `${origin}/n/${encodeURIComponent(auth.nodeId)}/?tkt=${ticket}` });
 }
 
 export default {
@@ -194,25 +220,9 @@ export default {
       return relay.fetch(new Request(request, { headers }));
     }
 
-    // 「VS Code」: authorize (Hub: node owner, node supports it), then leave a
-    // one-time ticket with the node's relay for the new tab to redeem.
     if (pathname === '/api/vscode/open' && request.method === 'POST') {
-      const userId = await resolveUser(request, url, env);
-      if (!userId) return Response.json({ ok: false, error: 'unauthorized' }, { status: 401 });
-      let body = {};
-      try { body = await request.json(); } catch { /* empty */ }
-      const q = new URLSearchParams({ task: body.taskId || '', node: body.nodeId || '' });
-      const auth = await (await hub().fetch(new Request(`${url.origin}/internal/vscode-auth?${q}`, { headers: { 'x-agenthub-user': userId } }))).json();
-      if (auth.error) return Response.json({ ok: false, error: auth.error }, { status: 403 });
-      const ticket = crypto.randomUUID().replace(/-/g, '') + crypto.randomUUID().replace(/-/g, '');
-      await vscodeRelay(env, auth.nodeId, auth.locationHint).fetch('https://relay/ticket', {
-        method: 'POST', headers: { 'x-vs-role': 'ticket' },
-        body: JSON.stringify({ ticket, userId, nodeId: auth.nodeId, taskId: body.taskId || '', cwd: auth.cwd || '' }),
-      });
-      const origin = env.VSCODE_ORIGIN || `${url.protocol}//vs.${url.host}`;
-      return Response.json({ ok: true, url: `${origin}/n/${encodeURIComponent(auth.nodeId)}/?tkt=${ticket}` });
+      return openVscode(request, env, url).catch(e => Response.json({ ok: false, error: `VS Code: ${e?.message || e}` }, { status: 500 }));
     }
-
     // The node's tunnel for its 「VS Code」 (it opens it on vscode_connect).
     if (pathname === '/ws/vscode-node') {
       const nodeId = url.searchParams.get('node') || '';
