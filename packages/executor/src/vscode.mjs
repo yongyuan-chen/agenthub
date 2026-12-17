@@ -125,9 +125,13 @@ export class CodeServer {
         if (!this.config.cloudUrl) throw new Error(`下载 ${ext.id} 失败`);
         await this.download(this.distUrl(file), tmp, 'AgentHub', false, progress);
       }
-      const r = spawnSync(this.bin, ['--config', this.configFile, '--user-data-dir', this.userDataDir, '--extensions-dir', this.extensionsDir, '--install-extension', tmp],
+      // code-server only takes a path that ends in .vsix (anything else is
+      // read as an extension id).
+      const vsix = path.join(this.home, file);
+      fs.renameSync(tmp, vsix);
+      const r = spawnSync(this.bin, ['--config', this.configFile, '--user-data-dir', this.userDataDir, '--extensions-dir', this.extensionsDir, '--install-extension', vsix],
         { encoding: 'utf8', timeout: 300_000, env: { ...process.env, NODE_OPTIONS: '' } });
-      fs.rmSync(tmp, { force: true });
+      fs.rmSync(vsix, { force: true });
       if (r.status !== 0) throw new Error(`安装 ${ext.id} 失败: ${(r.stderr || r.stdout || r.error?.message || '').trim().slice(0, 200)}`);
       console.log(`[vscode] installed ${ext.id} ${ext.version}`);
     }
@@ -218,6 +222,7 @@ export class CodeServer {
 
     fs.writeFileSync(file, JSON.stringify(settings, null, 2) + '\n', { mode: 0o600 });
     fs.chmodSync(file, 0o600);
+    console.log(`[vscode] side-bar agents: claude=${relay(claude) ? 'relay' : 'native'} codex=${relay(codex) ? 'relay' : 'native'}`);
   }
 
   async alive() {

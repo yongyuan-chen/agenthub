@@ -102,7 +102,7 @@ async function openVscode(request, env, url) {
     body: JSON.stringify({ ticket, userId, nodeId: auth.nodeId, taskId: body.taskId || '', cwd: auth.cwd || '' }),
   });
   const origin = env.VSCODE_ORIGIN || `${url.protocol}//vs.${url.host}`;
-  return Response.json({ ok: true, url: `${origin}/n/${encodeURIComponent(auth.nodeId)}/?tkt=${ticket}` });
+  return Response.json({ ok: true, url: `${origin}/n/${encodeURIComponent(auth.nodeId)}/?tkt=${ticket}`, agentsSent: auth.agentsSent ?? null });
 }
 
 export default {

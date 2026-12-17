@@ -209,7 +209,7 @@ export class Hub {
         const agents = await core.vscodeAgentConfig(this.env.DB, userId, {
           claudeProfileId: url.searchParams.get('claude'), codexProfileId: url.searchParams.get('codex'),
         });
-        this.ctx().sendToNode(access.nodeId, { t: 'vscode_config', ...agents });
+        access.agentsSent = this.ctx().sendToNode(access.nodeId, { t: 'vscode_config', ...agents });
       }
       return Response.json({ ...access, locationHint });
     }
