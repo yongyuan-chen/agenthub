@@ -11,6 +11,25 @@ import { RUNNING_STATUSES, useElapsed } from './elapsed.js';
 import { SessionPicker } from './sessionpicker.jsx';
 import { SubagentPanel } from './subagents.jsx';
 import { TerminalView } from './terminal.jsx';
+
+// The tab is opened right away, inside the click — a window.open after the
+// API round trip would be eaten by popup blockers — and pointed at the
+// editor once the link arrives. Cut off from this page first: the editor is
+// another origin running extensions.
+export async function openVscode(body) {
+  const w = window.open('', '_blank');
+  if (w) {
+    try { w.opener = null; } catch { /* */ }
+    try { w.document.title = 'VS Code · AgentHub'; w.document.body.style.cssText = 'background:#1e1e1e;color:#ccc;font:15px system-ui;display:flex;align-items:center;justify-content:center;height:100vh;margin:0'; w.document.body.textContent = '正在连接节点…'; } catch { /* */ }
+  }
+  try {
+    const { url } = await api.vscodeOpen(body);
+    if (w) w.location.replace(url); else window.location.assign(url);
+  } catch (e) {
+    w?.close();
+    alert(`打不开 VS Code:${e.message}`);
+  }
+}
 import { SPAWN_TOOL_NAMES, CONTINUE_TOOL_NAME, isSubagentInternal } from './subagent-tree.js';
 import { useAttachments, AttachmentStrip, AttachButton, imageFilesFromPaste } from './composer.jsx';
 import { NATIVE_MODELS, nativeModelLabel, authModeOf } from './native-auth.js';
@@ -1450,6 +1469,9 @@ export function TaskPane({ taskId, user, onClose, onOpenFiles, maximized, onTogg
               you can read the code while the agent talks about it. */}
           {onOpenFiles && task.node_id && (
             <button type="button" className="ghost" title="浏览这台机器上的文件" onClick={() => onOpenFiles(task.node_id)}>📁 文件</button>
+          )}
+          {canTerminal && (
+            <button type="button" className="ghost" title="在新标签页用 VS Code 打开这个对话的目录(运行在节点上)" onClick={() => openVscode({ taskId: task.id })}>VS Code</button>
           )}
           {onToggleMaximize && (
             <button type="button" className="ghost pane-max-btn" onClick={onToggleMaximize}

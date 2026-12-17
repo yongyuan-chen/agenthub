@@ -230,10 +230,14 @@ export const FEATURE_TERMINAL = 'terminal';
 // Opens its own connection per terminal to a relay DO near this machine
 // (term_attach with relay:true), so keystrokes skip the far-away Hub.
 export const FEATURE_TERMINAL_RELAY = 'terminal-relay';
+// Answers {t:'vscode_connect'} by opening its tunnel to its VscodeRelay DO
+// and serving code-server through it (executor/src/vscode.mjs). Not
+// advertised where code-server doesn't run (Windows).
+export const FEATURE_VSCODE = 'vscode';
 export const EXECUTOR_FEATURES = [
   FEATURE_MESSAGE_ACK, FEATURE_TASK_IMAGES, FEATURE_FILE_IO, FEATURE_SESSION_FORK, FEATURE_CLI_UPGRADE,
   FEATURE_MULTI_AGENT, FEATURE_MESSAGE_REWIND, FEATURE_NATIVE_AUTH, FEATURE_NODE_SESSIONS, FEATURE_TERMINAL,
-  FEATURE_TERMINAL_RELAY,
+  FEATURE_TERMINAL_RELAY, FEATURE_VSCODE,
 ];
 
 // Caps for the file browser, shared so the executor and the cloud agree.

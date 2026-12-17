@@ -13,7 +13,7 @@
 //   listSessions(nodeId, path)    -> Promise<{sessions}|null> (same shape, lists existing claude sessions for a path)
 //   push(payload, ownerUserId)    -> void    (web push fan-out, fire and forget)
 //   now()                         -> epoch ms
-import { userCanTransition, ulid, sha256Hex, MAX_IMAGES_PER_MESSAGE, MAX_ATTACHMENT_TOTAL_RAW_BYTES, ALLOWED_IMAGE_MIME_TYPES, PROTOCOL_VERSION, BACKENDS, DEFAULT_BACKEND, isValidClientMessageId, OUTBOUND_MESSAGE_TTL_MS, FEATURE_MESSAGE_ACK, FEATURE_TASK_IMAGES, FEATURE_FILE_IO, FEATURE_SESSION_FORK, FEATURE_MESSAGE_REWIND, FEATURE_CLI_UPGRADE, FEATURE_MULTI_AGENT, FEATURE_NATIVE_AUTH, FEATURE_NODE_SESSIONS, FEATURE_TERMINAL, PROJECT_KINDS, DEFAULT_PROJECT_KIND, MAX_FILE_READ_BYTES } from '../../shared/protocol.mjs';
+import { userCanTransition, ulid, sha256Hex, MAX_IMAGES_PER_MESSAGE, MAX_ATTACHMENT_TOTAL_RAW_BYTES, ALLOWED_IMAGE_MIME_TYPES, PROTOCOL_VERSION, BACKENDS, DEFAULT_BACKEND, isValidClientMessageId, OUTBOUND_MESSAGE_TTL_MS, FEATURE_MESSAGE_ACK, FEATURE_TASK_IMAGES, FEATURE_FILE_IO, FEATURE_SESSION_FORK, FEATURE_MESSAGE_REWIND, FEATURE_CLI_UPGRADE, FEATURE_MULTI_AGENT, FEATURE_NATIVE_AUTH, FEATURE_NODE_SESSIONS, FEATURE_TERMINAL, FEATURE_VSCODE, PROJECT_KINDS, DEFAULT_PROJECT_KIND, MAX_FILE_READ_BYTES } from '../../shared/protocol.mjs';
 import * as accounts from './accounts.mjs';
 import { hashPassword } from './auth.mjs';
 import { cachedCliVersions } from './cli-releases.mjs';
@@ -1433,6 +1433,27 @@ export async function terminalAccess(ctx, userId, taskId) {
     return { error: `节点 ${node.id} 的 executor 还不支持终端,请等它自动升级(约 2-3 分钟)后重试` };
   }
   return { nodeId: node.id, cwd: task.repo_url && isLocalTaskPath(String(task.repo_url)) ? task.repo_url : null };
+}
+
+// 「VS Code」 on a node — for a conversation (opens in its directory) or the
+// node itself. Same rule as the terminal: the editor runs as the node's
+// system user, so only the node's owner gets it.
+export async function vscodeAccess(ctx, userId, { taskId, nodeId }) {
+  let cwd = null;
+  if (taskId) {
+    const access = await terminalAccess(ctx, userId, taskId);
+    if (access.error) return { error: access.error.replace('终端只对', 'VS Code 只对').replace('shell 以', '编辑器以') };
+    nodeId = access.nodeId;
+    cwd = access.cwd;
+  } else {
+    const node = nodeId && await q(ctx.db, 'SELECT owner_user_id FROM nodes WHERE id = ?', nodeId).first();
+    if (!node) return { error: '节点不存在' };
+    if (node.owner_user_id !== userId) return { error: 'VS Code 只对节点主人开放' };
+  }
+  if (!(await nodeSupports(ctx.db, nodeId, FEATURE_VSCODE))) {
+    return { error: `节点 ${nodeId} 还不支持 VS Code:Windows 节点暂不支持(code-server 没有 Windows 版);其他系统请等 executor 自动升级(约 2-3 分钟)后重试` };
+  }
+  return { nodeId, cwd };
 }
 
 // A terminal-only conversation: no agent, no model, nothing dispatched — the

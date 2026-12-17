@@ -7,9 +7,10 @@ import { externalSessionHistoryPage, listExternalSessions, listExternalSessionsF
 import { backendFor, backendByName } from './backends.mjs';
 import { cliState, cliVersions } from './cli-upgrade.mjs';
 import { listDir, readFile, writeFile } from './files.mjs';
-import { PROTOCOL_VERSION, EXECUTOR_FEATURES } from '../../shared/protocol.mjs';
+import { PROTOCOL_VERSION, EXECUTOR_FEATURES, FEATURE_VSCODE } from '../../shared/protocol.mjs';
 import { detectNativeAuth, resetShellEnvCache } from './native-auth.mjs';
 import { TerminalManager } from './terminal.mjs';
+import { VscodeLink, codeServerPlatform } from './vscode.mjs';
 
 // Which agent CLIs this machine can actually run. The probe itself (and its
 // process-level cache) lives in cli-upgrade.mjs, since the same single
@@ -83,6 +84,19 @@ export class CloudLink {
     this._evFlushScheduled = false;
     this._terminals = null;
     this._termRelays = new Map();   // taskId -> { ws, open, pending }
+    this._vscode = null;
+  }
+
+  // 「VS Code」 tunnel, created the first time the relay asks for it.
+  get vscode() {
+    if (!this._vscode) {
+      this._vscode = new VscodeLink({
+        config: this.config,
+        makeSocket: this.makeSocket,
+        resolveTaskDir: (taskId) => (taskId && this.db.getTask(taskId)?.dir) || null,
+      });
+    }
+    return this._vscode;
   }
 
   // Created on first use: probing for tmux/python3/systemd-run spawns a few
@@ -206,6 +220,7 @@ export class CloudLink {
     for (const r of this._termRelays.values()) { try { r.ws.close(); } catch { /* */ } }
     this._termRelays.clear();
     this._terminals?.shutdown();
+    this._vscode?.stop();
     clearInterval(this.nativeAuthTimer);
     clearInterval(this.hbTimer);
     clearInterval(this.supervisorTimer);
@@ -336,7 +351,7 @@ export class CloudLink {
       // Fine-grained capabilities the coarse protocol version can't express —
       // see EXECUTOR_FEATURES. Absent = an older node, which the cloud then
       // treats conservatively rather than refusing outright.
-      features: EXECUTOR_FEATURES,
+      features: codeServerPlatform() ? EXECUTOR_FEATURES : EXECUTOR_FEATURES.filter(f => f !== FEATURE_VSCODE),
     });
   }
 
@@ -463,6 +478,7 @@ export class CloudLink {
       // term_out, and a lost keystroke is retyped, not replayed.
       case 'term_attach': if (msg.relay) this._termAttachViaRelay(msg); else this.terminals.attach(msg); break;
       case 'term_input': this.terminals.input(msg); break;
+      case 'vscode_connect': this.vscode.connect(); break;
       case 'term_resize': this.terminals.resize(msg); break;
       case 'term_detach': this.terminals.detach(msg); break;
       case 'term_kill': this.terminals.kill(msg); break;

@@ -3,6 +3,9 @@
 export { Hub } from './hub.mjs';
 export { SupervisorAgent } from './supervisor.mjs';
 export { TermRelay } from './term-relay.mjs';
+export { VscodeRelay } from './vscode-relay.mjs';
+import { cookieValue } from './vscode-relay.mjs';
+import { tarballName } from '../../shared/vscode-tunnel.mjs';
 import { locationHintFor } from './term-relay.mjs';
 import { sha256Hex } from '../../shared/protocol.mjs';
 import { getAgentByName } from 'agents';
@@ -26,10 +29,58 @@ function withUser(request, userId) {
   return new Request(request, { headers });
 }
 
+async function nodeTokenOk(env, nodeId, token) {
+  const node = nodeId && await env.DB.prepare('SELECT token_hash FROM nodes WHERE id = ?').bind(nodeId).first();
+  return !!node && node.token_hash === await sha256Hex(token || '');
+}
+
+const vscodeRelay = (env, nodeId, locationHint) =>
+  env.VSCODE_RELAY.get(env.VSCODE_RELAY.idFromName(`vs:${nodeId}`), locationHint ? { locationHint } : undefined);
+
+// The 「VS Code」 host (vs.<site>): nothing but code-server tabs, each
+// /n/<nodeId>/... handed to that node's relay DO. Its own origin, so the
+// editor (which runs extensions and arbitrary webviews) can't touch the
+// board's token in localStorage, nor the board the editor's cookie.
+const STATIC_RE = /^\/n\/[^/]+\/(stable-[0-9a-f]{40}\/static\/.+|_static\/.+)$/;
+async function vscodeHost(request, env, url) {
+  const m = url.pathname.match(/^\/n\/([^/]+)/);
+  if (!m) return new Response('AgentHub VS Code: open it from a conversation on the board.', { status: 404 });
+  const hasCookie = !!cookieValue(request.headers.get('cookie'), 'ahvs');
+  if (!hasCookie && !url.searchParams.has('tkt')) {
+    return new Response('<!doctype html><meta charset="utf-8"><body style="font:15px system-ui;background:#1e1e1e;color:#ccc;display:flex;align-items:center;justify-content:center;height:100vh;margin:0">请从 AgentHub 打开:在对话页点「VS Code」。</body>', { status: 401, headers: { 'content-type': 'text/html; charset=utf-8' } });
+  }
+  // code-server's own static files are identical for every node of a version
+  // and never change under a versioned path: serve them from the edge cache
+  // instead of pulling ~10MB through the node's uplink on every page load.
+  const st = request.method === 'GET' && url.pathname.match(STATIC_RE);
+  const cache = caches.default;
+  const key = st && new Request(`https://vscode-static.cache/${st[1]}${url.search}`, { headers: { 'accept-encoding': request.headers.get('accept-encoding') || '' } });
+  if (key) {
+    const hit = await cache.match(key);
+    if (hit) return hit;
+  }
+  const relay = vscodeRelay(env, decodeURIComponent(m[1]));
+  const headers = new Headers(request.headers);
+  headers.set('x-vs-role', 'browser');
+  const res = await relay.fetch(new Request(request, { headers }));
+  if (key && res.status === 200 && res.body) {
+    const [a, b] = res.body.tee();
+    const h = new Headers(res.headers);
+    h.set('cache-control', 'public, max-age=31536000, immutable');
+    h.delete('set-cookie');
+    const enc = h.get('content-encoding') ? 'manual' : 'automatic';
+    await cache.put(key, new Response(b, { status: 200, headers: h, encodeBody: enc })).catch(() => {});
+    return new Response(a, { status: 200, headers: h, encodeBody: enc });
+  }
+  return res;
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const { pathname } = url;
+
+    if (url.hostname.startsWith('vs.')) return vscodeHost(request, env, url);
 
     if (pathname === '/api/health') {
       return Response.json({ ok: true, ts: Date.now() });
@@ -141,6 +192,45 @@ export default {
       headers.set('x-term-role', 'node');
       headers.set('x-term-meta', JSON.stringify({ taskId, nodeId }));
       return relay.fetch(new Request(request, { headers }));
+    }
+
+    // 「VS Code」: authorize (Hub: node owner, node supports it), then leave a
+    // one-time ticket with the node's relay for the new tab to redeem.
+    if (pathname === '/api/vscode/open' && request.method === 'POST') {
+      const userId = await resolveUser(request, url, env);
+      if (!userId) return Response.json({ ok: false, error: 'unauthorized' }, { status: 401 });
+      let body = {};
+      try { body = await request.json(); } catch { /* empty */ }
+      const q = new URLSearchParams({ task: body.taskId || '', node: body.nodeId || '' });
+      const auth = await (await hub().fetch(new Request(`${url.origin}/internal/vscode-auth?${q}`, { headers: { 'x-agenthub-user': userId } }))).json();
+      if (auth.error) return Response.json({ ok: false, error: auth.error }, { status: 403 });
+      const ticket = crypto.randomUUID().replace(/-/g, '') + crypto.randomUUID().replace(/-/g, '');
+      await vscodeRelay(env, auth.nodeId, auth.locationHint).fetch('https://relay/ticket', {
+        method: 'POST', headers: { 'x-vs-role': 'ticket' },
+        body: JSON.stringify({ ticket, userId, nodeId: auth.nodeId, taskId: body.taskId || '', cwd: auth.cwd || '' }),
+      });
+      const origin = env.VSCODE_ORIGIN || `${url.protocol}//vs.${url.host}`;
+      return Response.json({ ok: true, url: `${origin}/n/${encodeURIComponent(auth.nodeId)}/?tkt=${ticket}` });
+    }
+
+    // The node's tunnel for its 「VS Code」 (it opens it on vscode_connect).
+    if (pathname === '/ws/vscode-node') {
+      const nodeId = url.searchParams.get('node') || '';
+      if (!(await nodeTokenOk(env, nodeId, url.searchParams.get('token')))) return new Response('unauthorized node', { status: 401 });
+      const headers = new Headers(request.headers);
+      headers.set('x-vs-role', 'node');
+      return vscodeRelay(env, nodeId, locationHintFor(request.cf)).fetch(new Request(request, { headers }));
+    }
+
+    // code-server release tarballs, for nodes that can't reach GitHub at a
+    // usable speed (mainland China). Nodes only, and only that one file.
+    const dist = pathname.match(/^\/vscode-dist\/([A-Za-z0-9._-]+)$/);
+    if (dist && request.method === 'GET') {
+      if (!(await nodeTokenOk(env, url.searchParams.get('node'), url.searchParams.get('token')))) return new Response('unauthorized node', { status: 401 });
+      const name = dist[1];
+      const vm = name.match(/^code-server-(\d+\.\d+\.\d+)-((?:linux|macos)-(?:amd64|arm64))\.tar\.gz$/);
+      if (!vm || name !== tarballName(vm[1], vm[2])) return new Response('not found', { status: 404 });
+      return fetch(`https://github.com/coder/code-server/releases/download/v${vm[1]}/${name}`, { cf: { cacheEverything: true, cacheTtl: 30 * 86400 } });
     }
 
     if (pathname === '/ws/frontend') {

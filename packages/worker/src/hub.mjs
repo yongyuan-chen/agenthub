@@ -194,6 +194,20 @@ export class Hub {
       const locationHint = (nodeWs?.deserializeAttachment() || {}).locationHint || null;
       return Response.json({ relay, nodeId: access.nodeId, cwd: access.cwd, locationHint });
     }
+    if (url.pathname === '/internal/vscode-auth') {
+      const access = await core.vscodeAccess(this.ctx(userId), userId, {
+        taskId: url.searchParams.get('task') || '', nodeId: url.searchParams.get('node') || '',
+      });
+      if (access.error) return Response.json(access);
+      const nodeWs = this.state.getWebSockets(`node:${access.nodeId}`)[0];
+      if (!nodeWs) return Response.json({ error: `节点 ${access.nodeId} 不在线` });
+      const locationHint = (nodeWs.deserializeAttachment() || {}).locationHint || null;
+      return Response.json({ ...access, locationHint });
+    }
+    if (url.pathname === '/internal/vscode-wake' && request.method === 'POST') {
+      const { nodeId } = await request.json();
+      return Response.json({ sent: this.ctx().sendToNode(nodeId, { t: 'vscode_connect' }) });
+    }
     if (url.pathname === '/internal/term-open' && request.method === 'POST') {
       const info = await request.json();
       const sent = this.ctx().sendToNode(info.nodeId, {

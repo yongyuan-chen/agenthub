@@ -8,7 +8,9 @@
   // APIs available, it doesn't change existing Hub/D1 behaviour.
   "compatibility_flags": ["nodejs_compat"],
   "routes": [
-    { "pattern": "agenthub.win", "custom_domain": true }
+    { "pattern": "agenthub.win", "custom_domain": true },
+    // 「VS Code」 tabs: their own origin (see index.mjs vscodeHost).
+    { "pattern": "vs.agenthub.win", "custom_domain": true }
   ],
   "assets": {
     "directory": "../web/dist",
@@ -20,7 +22,7 @@
     // Once this is a list, anything NOT on it is asset-first, and the SPA
     // fallback answers every unknown path with index.html — so every route
     // index.mjs handles has to be listed, not just the installers.
-    "run_worker_first": ["/api/*", "/ws/*", "/supervisor", "/supervisor/*", "/i", "/install.sh", "/install.ps1"]
+    "run_worker_first": ["/api/*", "/ws/*", "/supervisor", "/supervisor/*", "/i", "/install.sh", "/install.ps1", "/n/*", "/vscode-dist/*"]
   },
   "durable_objects": {
     "bindings": [
@@ -29,13 +31,16 @@
       // route). Holds that user's supervisor chat history, auto-approval
       // setting and audit log in its own SQLite storage.
       { "name": "SUPERVISOR", "class_name": "SupervisorAgent" },
-      { "name": "TERM_RELAY", "class_name": "TermRelay" }
+      { "name": "TERM_RELAY", "class_name": "TermRelay" },
+      // One per node: its 「VS Code」 tunnel (vscode-relay.mjs).
+      { "name": "VSCODE_RELAY", "class_name": "VscodeRelay" }
     ]
   },
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["Hub"] },
     { "tag": "v2", "new_sqlite_classes": ["SupervisorAgent"] },
-    { "tag": "v3", "new_sqlite_classes": ["TermRelay"] }
+    { "tag": "v3", "new_sqlite_classes": ["TermRelay"] },
+    { "tag": "v4", "new_sqlite_classes": ["VscodeRelay"] }
   ],
   "d1_databases": [
     {
