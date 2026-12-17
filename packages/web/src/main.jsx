@@ -9,6 +9,7 @@ import { SupervisorPage } from './supervisor.jsx';
 import { OnboardingModal, useSetupStatus } from './onboarding.jsx';
 import { ConnectPage } from './connect.jsx';
 import { recordProjectOpen } from './project-order.js';
+import { clearAll as clearMessageCache } from './msg-cache.js';
 
 function useStore() {
   return useSyncExternalStore(subscribe, getVersion);
@@ -260,6 +261,7 @@ function App() {
     localStorage.removeItem(ACTIVE_TEAM_KEY);
     localStorage.removeItem('agenthub_open_panes');
     localStorage.removeItem('agenthub_active_panes');
+    clearMessageCache();
     resetUserState();
     setAuthed(false);
     setUser(null);

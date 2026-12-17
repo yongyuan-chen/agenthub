@@ -11,6 +11,7 @@ import { RUNNING_STATUSES, useElapsed } from './elapsed.js';
 import { SessionPicker } from './sessionpicker.jsx';
 import { SubagentPanel } from './subagents.jsx';
 import { TerminalView } from './terminal.jsx';
+import { loadTail, saveTail } from './msg-cache.js';
 
 // The tab is opened right away, inside the click — a window.open after the
 // API round trip would be eaten by popup blockers — and pointed at the
@@ -857,7 +858,7 @@ export function Message({ task, msg, resultByToolId, isCreator, onImageClick, ca
 
 const messageKey = message => message.historyKey ?? message.seq;
 
-export function ConversationMessages({ messages: allMessages, task = null, isCreator = false, staticHistory = false, onImageClick = () => {}, hideEmpty = false, onEdit, userId }) {
+export function ConversationMessages({ messages: allMessages, task = null, isCreator = false, staticHistory = false, onImageClick = () => {}, hideEmpty = false, loading = false, onEdit, userId }) {
   // Subagent lifecycle is never chat content; in a multiagent conversation
   // neither is what the subagents say and do — that's the 子代理 tab's, and
   // left in it would break the orchestrator's own tool chains into pieces.
@@ -886,7 +887,7 @@ export function ConversationMessages({ messages: allMessages, task = null, isCre
             toolUses={group.msgs.filter(message => message.role === 'tool_use')}
           />
         : <Message key={messageKey(group.msg)} task={task} msg={group.msg} resultByToolId={resultByToolId} isCreator={isCreator} onImageClick={onImageClick} canBranch={canBranch} onEdit={group.msg.seq != null && group.msg.seq === editableSeq ? onEdit : undefined} />)}
-      {!messages.length && !hideEmpty && <div className="empty">暂无消息</div>}
+      {!messages.length && !hideEmpty && <div className="empty">{loading ? '加载中…' : '暂无消息'}</div>}
     </>
   );
 }
@@ -960,6 +961,7 @@ export function TaskPane({ taskId, user, onClose, onOpenFiles, maximized, onTogg
   const [olderError, setOlderError] = useState(null);
   const listRef = useRef(null);
   const loadedRef = useRef(false);
+  const cachedRef = useRef(false);   // showing msg-cache's saved copy, not yet the server's
   const firstPinRef = useRef(false);
   const suppressScrollUntilRef = useRef(0);
   const loadingOlderRef = useRef(false);
@@ -1017,10 +1019,28 @@ export function TaskPane({ taskId, user, onClose, onOpenFiles, maximized, onTogg
     loadingOlderRef.current = false;
     preserveRef.current = null;
     const generation = loadGenerationRef.current;
+    // Nothing in memory (reload, first visit this session): show the copy
+    // saved last time while the real tail is on its way.
+    let fresh = false;
+    cachedRef.current = false;
+    if (user?.id && !taskMessages(taskId).length) {
+      loadTail(user.id, taskId).then(c => {
+        if (!c || cancelled || fresh || !isCurrent() || taskMessages(taskId).length) return;
+        setMessageWindow(taskId, c.messages);
+        cachedRef.current = true;
+        bump();
+      });
+    }
     api.messagesBefore(taskId, 0, TAIL_PAGE)
       .then(r => {
+        fresh = true;
         if (cancelled || !isCurrent() || !acceptMessageResetSeq(taskId, r.resetSeq)) return;
+        // The saved copy was only a placeholder: the server's tail replaces
+        // it outright, so nothing it had that the server no longer does
+        // (an edit, a rewind) survives.
+        if (cachedRef.current) { state.msgs.delete(taskId); cachedRef.current = false; }
         setMessageWindow(taskId, r.messages);
+        if (user?.id) saveTail(user.id, taskId, taskMessages(taskId), r.resetSeq);
         setPendingMessages(taskId, r.pending);
         setHasOlder(!!r.hasMore);
         // The tail is mid-turn (no message of yours in it): keep going back
@@ -1033,6 +1053,14 @@ export function TaskPane({ taskId, user, onClose, onOpenFiles, maximized, onTogg
       .then(() => { if (!cancelled && isCurrent()) { loadedRef.current = true; bump(); } });
     return () => { cancelled = true; };
   }, [taskId, messageEpoch]);
+
+  // Keep the saved copy current as the conversation moves on.
+  const lastSeq = messages.length ? messages[messages.length - 1].seq : 0;
+  useEffect(() => {
+    if (!user?.id || !loadedRef.current || cachedRef.current || !lastSeq) return;
+    const t = setTimeout(() => saveTail(user.id, taskId, taskMessages(taskId), state.messageResetSeqs[taskId]), 3000);
+    return () => clearTimeout(t);
+  }, [taskId, lastSeq, user?.id]);
 
   // The row the reader is actually looking at — the first one reaching into the
   // viewport — so the layout effect below can put it back where it was after a
@@ -1517,7 +1545,7 @@ export function TaskPane({ taskId, user, onClose, onOpenFiles, maximized, onTogg
             )}
             <ConversationMessages
               messages={messages} task={task} isCreator={isCreator} onImageClick={setLightboxSrc}
-              hideEmpty={pendingMessages.length > 0} onEdit={startEdit} userId={user?.id}
+              hideEmpty={pendingMessages.length > 0} loading={!loadedRef.current} onEdit={startEdit} userId={user?.id}
             />
             {inFlightMessages.map(pending => (
               <PendingMessage
