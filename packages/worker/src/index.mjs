@@ -5,7 +5,7 @@ export { SupervisorAgent } from './supervisor.mjs';
 export { TermRelay } from './term-relay.mjs';
 export { VscodeRelay } from './vscode-relay.mjs';
 import { cookieValue } from './vscode-relay.mjs';
-import { tarballName } from '../../shared/vscode-tunnel.mjs';
+import { distSource } from '../../shared/vscode-tunnel.mjs';
 import { locationHintFor } from './term-relay.mjs';
 import { sha256Hex } from '../../shared/protocol.mjs';
 import { getAgentByName } from 'agents';
@@ -87,6 +87,10 @@ async function openVscode(request, env, url) {
   let body = {};
   try { body = await request.json(); } catch { /* empty */ }
   const q = new URLSearchParams({ task: body.taskId || '', node: body.nodeId || '' });
+  if (body.agents) {
+    q.set('claude', String(body.agents.claude || 'native'));
+    q.set('codex', String(body.agents.codex || 'native'));
+  }
   const authRes = await hub().fetch(new Request(`${url.origin}/internal/vscode-auth?${q}`, { headers: { 'x-agenthub-user': userId } }));
   const authText = await authRes.text();
   let auth;
@@ -232,15 +236,15 @@ export default {
       return vscodeRelay(env, nodeId, locationHintFor(request.cf)).fetch(new Request(request, { headers }));
     }
 
-    // code-server release tarballs, for nodes that can't reach GitHub at a
-    // usable speed (mainland China). Nodes only, and only that one file.
-    const dist = pathname.match(/^\/vscode-dist\/([A-Za-z0-9._-]+)$/);
+    // code-server release tarballs and the pinned extensions, for nodes that
+    // can't reach GitHub / Open VSX at a usable speed (mainland China).
+    // Nodes only, and only those files.
+    const dist = pathname.match(/^\/vscode-dist\/([A-Za-z0-9._@-]+)$/);
     if (dist && request.method === 'GET') {
       if (!(await nodeTokenOk(env, url.searchParams.get('node'), url.searchParams.get('token')))) return new Response('unauthorized node', { status: 401 });
-      const name = dist[1];
-      const vm = name.match(/^code-server-(\d+\.\d+\.\d+)-((?:linux|macos)-(?:amd64|arm64))\.tar\.gz$/);
-      if (!vm || name !== tarballName(vm[1], vm[2])) return new Response('not found', { status: 404 });
-      return fetch(`https://github.com/coder/code-server/releases/download/v${vm[1]}/${name}`, { cf: { cacheEverything: true, cacheTtl: 30 * 86400 } });
+      const source = distSource(dist[1]);
+      if (!source) return new Response('not found', { status: 404 });
+      return fetch(source, { cf: { cacheEverything: true, cacheTtl: 30 * 86400 } });
     }
 
     if (pathname === '/ws/frontend') {

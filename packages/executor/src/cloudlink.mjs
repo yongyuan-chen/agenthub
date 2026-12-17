@@ -479,6 +479,10 @@ export class CloudLink {
       case 'term_attach': if (msg.relay) this._termAttachViaRelay(msg); else this.terminals.attach(msg); break;
       case 'term_input': this.terminals.input(msg); break;
       case 'vscode_connect': this.vscode.connect(); break;
+      case 'vscode_config':
+        try { this.vscode.cs.applyAgentConfig({ claude: msg.claude ?? null, codex: msg.codex ?? null }); }
+        catch (e) { console.warn('[vscode] applying agent config failed:', e.message); }
+        break;
       case 'term_resize': this.terminals.resize(msg); break;
       case 'term_detach': this.terminals.detach(msg); break;
       case 'term_kill': this.terminals.kill(msg); break;

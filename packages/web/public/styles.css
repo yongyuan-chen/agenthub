@@ -1269,3 +1269,9 @@ button.pane-max-btn, button.pane-tree-btn { padding: 5px 9px; font-size: 13px; l
   button.pane-max-btn, button.sidebar-collapse-btn { display: none; }
   .app-shell.sidebar-collapsed .nav-toggle { display: none; }
 }
+
+/* VS Code: which credentials the side-bar agents use */
+.vscode-agent-row { display: flex; align-items: center; gap: 12px; margin: 10px 0; }
+.vscode-agent-row > span { width: 96px; flex: none; font-weight: 600; }
+.vscode-agent-row select { flex: 1; min-width: 0; }
+.vscode-agents-btn { padding-left: 6px; padding-right: 6px; margin-left: -6px; }

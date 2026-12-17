@@ -202,6 +202,15 @@ export class Hub {
       const nodeWs = this.state.getWebSockets(`node:${access.nodeId}`)[0];
       if (!nodeWs) return Response.json({ error: `节点 ${access.nodeId} 不在线` });
       const locationHint = (nodeWs.deserializeAttachment() || {}).locationHint || null;
+      // The side-bar agents' credentials, as chosen in the board's dialog.
+      // Ahead of vscode_connect on the same socket, so they're in place
+      // before the editor starts.
+      if (url.searchParams.has('claude') || url.searchParams.has('codex')) {
+        const agents = await core.vscodeAgentConfig(this.env.DB, userId, {
+          claudeProfileId: url.searchParams.get('claude'), codexProfileId: url.searchParams.get('codex'),
+        });
+        this.ctx().sendToNode(access.nodeId, { t: 'vscode_config', ...agents });
+      }
       return Response.json({ ...access, locationHint });
     }
     if (url.pathname === '/internal/vscode-wake' && request.method === 'POST') {

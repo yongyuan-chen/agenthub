@@ -18,13 +18,19 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { encodeFrame, decodeFrame, forwardableHeaders, CHUNK, tarballName as distName } from '../../shared/vscode-tunnel.mjs';
+import {
+  encodeFrame, decodeFrame, forwardableHeaders, CHUNK, tarballName as distName,
+  VSCODE_EXTENSIONS, extensionTarget, extensionFile, openVsxUrl,
+} from '../../shared/vscode-tunnel.mjs';
 
 export const CODE_SERVER_VERSION = '4.151.0';
 const IDLE_STOP_MS = 30 * 60_000;
 const SLOW_GITHUB_BYTES_PER_S = 1024 * 1024;
 const SLOW_CHECK_AFTER_MS = 15_000;
 const SEND_HIGH_WATER = 4 * 1024 * 1024;
+// Environment variables applyAgentConfig owns in the terminal's env setting.
+const MANAGED_ENV = ['ANTHROPIC_BASE_URL', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_MODEL', 'CLAUDE_CONFIG_DIR',
+  'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC', 'CODEX_HOME', 'AGENTHUB_RELAY_KEY'];
 
 // code-server ships for these only; no Windows build exists.
 export function codeServerPlatform(platform = process.platform, arch = process.arch) {
@@ -49,6 +55,11 @@ export class CodeServer {
     this.fetch = fetchImpl;
     this.dir = path.join(home, version);
     this.socketPath = path.join(home, 'cs.sock');
+    this.configFile = path.join(home, 'config.yaml');
+    this.userDataDir = path.join(home, 'user-data');
+    this.extensionsDir = path.join(home, 'extensions');
+    this.extProgress = null;
+    this._extPending = null;
     this.pidFile = path.join(home, 'cs.pid');
     this.state = 'idle';          // idle | installing | starting | ready | error
     this.progress = { got: 0, total: 0, via: '' };
@@ -65,7 +76,7 @@ export class CodeServer {
     if (this.state === 'ready') return Promise.resolve();
     if (!this._pending) {
       this._pending = this._ensure().then(
-        () => { this.state = 'ready'; this.error = ''; },
+        () => { this.state = 'ready'; this.error = ''; this.ensureExtensions(); },
         (e) => { this.state = 'error'; this.error = String(e?.message || e); throw e; },
       ).finally(() => { this._pending = null; });
     }
@@ -81,6 +92,132 @@ export class CodeServer {
     }
     this.state = 'starting';
     await this.start();
+  }
+
+  // The side-bar Claude Code and Codex. Installed in the background after
+  // code-server is up — a running editor picks a newly installed extension
+  // up without a reload — so the first open isn't held back by ~600MB.
+  ensureExtensions() {
+    if (!this._extPending) {
+      this._extPending = this._ensureExtensions()
+        .catch((e) => console.warn('[vscode] extension install failed:', e.message))
+        .finally(() => { this._extPending = null; });
+    }
+    return this._extPending;
+  }
+
+  installedExtension(ext) {
+    try { return fs.readdirSync(this.extensionsDir).some(d => d.startsWith(`${ext.id}-`)); } catch { return false; }
+  }
+
+  async _ensureExtensions() {
+    const target = extensionTarget(codeServerPlatform());
+    if (!target) return;
+    for (const ext of VSCODE_EXTENSIONS) {
+      if (this.installedExtension(ext)) continue;
+      const file = extensionFile(ext, target);
+      const tmp = path.join(this.home, `${file}.part`);
+      const progress = { got: 0, total: 0, via: '' };
+      this.extProgress = { id: ext.id, progress };
+      let ok = false;
+      try { ok = await this.download(openVsxUrl(ext, target), tmp, 'Open VSX', true, progress); } catch (e) { console.warn(`[vscode] ${ext.id} from Open VSX failed:`, e.message); }
+      if (!ok) {
+        if (!this.config.cloudUrl) throw new Error(`下载 ${ext.id} 失败`);
+        await this.download(this.distUrl(file), tmp, 'AgentHub', false, progress);
+      }
+      const r = spawnSync(this.bin, ['--config', this.configFile, '--user-data-dir', this.userDataDir, '--extensions-dir', this.extensionsDir, '--install-extension', tmp],
+        { encoding: 'utf8', timeout: 300_000, env: { ...process.env, NODE_OPTIONS: '' } });
+      fs.rmSync(tmp, { force: true });
+      if (r.status !== 0) throw new Error(`安装 ${ext.id} 失败: ${(r.stderr || r.stdout || r.error?.message || '').trim().slice(0, 200)}`);
+      console.log(`[vscode] installed ${ext.id} ${ext.version}`);
+    }
+    this.extProgress = null;
+  }
+
+  distUrl(file) {
+    return `${httpBase(this.config.cloudUrl)}/vscode-dist/${file}?node=${encodeURIComponent(this.config.nodeId || '')}&token=${encodeURIComponent(this.config.nodeToken || '')}`;
+  }
+
+  // Which credentials the side-bar Claude Code / Codex (and claude/codex in
+  // the integrated terminal) use: each either null — the node's own login and
+  // config, untouched — or an AgentHub relay profile {baseUrl, apiKey, model}.
+  // Written into the editor's user settings, which a running editor applies
+  // live (new sessions pick it up), so switching needs no restart.
+  applyAgentConfig({ claude = null, codex = null } = {}) {
+    const file = path.join(this.userDataDir, 'User', 'settings.json');
+    seedSettings(file);
+    let settings;
+    try { settings = parseJsonc(fs.readFileSync(file, 'utf8')); } catch { settings = {}; }
+    if (!settings || typeof settings !== 'object' || Array.isArray(settings)) settings = {};
+    const termEnv = {};
+    const relay = (p) => p && !p.native && p.baseUrl && p.apiKey;
+
+    if (relay(claude)) {
+      const env = {
+        ANTHROPIC_BASE_URL: claude.baseUrl,
+        ANTHROPIC_API_KEY: claude.apiKey,
+        ANTHROPIC_AUTH_TOKEN: claude.apiKey,
+        // Same isolated config dir AgentHub's own tasks use, so a login in
+        // ~/.claude can't take precedence over the relay.
+        CLAUDE_CONFIG_DIR: path.join(this.config.workRoot || path.join(os.homedir(), 'agenthub'), 'claude-config'),
+        CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+        ...(claude.model ? { ANTHROPIC_MODEL: claude.model } : {}),
+      };
+      settings['claudeCode.environmentVariables'] = Object.entries(env).map(([name, value]) => ({ name, value }));
+      settings['claudeCode.disableLoginPrompt'] = true;
+      Object.assign(termEnv, env);
+    } else {
+      delete settings['claudeCode.environmentVariables'];
+      delete settings['claudeCode.disableLoginPrompt'];
+    }
+
+    const wrapper = path.join(this.home, 'codex-relay');
+    if (relay(codex)) {
+      const home = path.join(this.home, 'codex-home');
+      fs.mkdirSync(home, { recursive: true });
+      const toml = [
+        'model_provider = "agenthub"',
+        ...(codex.model ? [`model = ${JSON.stringify(codex.model)}`] : []),
+        '',
+        '[model_providers.agenthub]',
+        'name = "AgentHub relay"',
+        `base_url = ${JSON.stringify(codex.baseUrl)}`,
+        'env_key = "AGENTHUB_RELAY_KEY"',
+        'wire_api = "responses"',
+        '',
+      ].join('\n');
+      fs.writeFileSync(path.join(home, 'config.toml'), toml);
+      // The extension runs `codex app-server` from its own bundled binary;
+      // this stands in for it with the relay's home and key.
+      const sq = (v) => `'${String(v).replace(/'/g, `'\\''`)}'`;
+      fs.writeFileSync(wrapper, [
+        '#!/bin/sh',
+        '# Written by AgentHub (VS Code: Codex through an AgentHub relay profile).',
+        `export CODEX_HOME=${sq(home)}`,
+        `export AGENTHUB_RELAY_KEY=${sq(codex.apiKey)}`,
+        'unset OPENAI_API_KEY CODEX_API_KEY',
+        'bin=',
+        `for d in ${sq(this.extensionsDir)}/openai.chatgpt-*/bin/*; do [ -x "$d/codex" ] && bin="$d/codex"; done`,
+        '[ -n "$bin" ] || bin=codex',
+        'exec "$bin" "$@"',
+        '',
+      ].join('\n'), { mode: 0o700 });
+      fs.chmodSync(wrapper, 0o700);
+      settings['chatgpt.cliExecutable'] = wrapper;
+      Object.assign(termEnv, { CODEX_HOME: home, AGENTHUB_RELAY_KEY: codex.apiKey });
+    } else {
+      delete settings['chatgpt.cliExecutable'];
+      fs.rmSync(wrapper, { force: true });
+    }
+
+    const termKey = process.platform === 'darwin' ? 'terminal.integrated.env.osx' : 'terminal.integrated.env.linux';
+    const term = { ...(settings[termKey] || {}) };
+    for (const k of MANAGED_ENV) delete term[k];
+    Object.assign(term, termEnv);
+    if (Object.keys(term).length) settings[termKey] = term; else delete settings[termKey];
+
+    fs.writeFileSync(file, JSON.stringify(settings, null, 2) + '\n', { mode: 0o600 });
+    fs.chmodSync(file, 0o600);
   }
 
   async alive() {
@@ -101,7 +238,7 @@ export class CodeServer {
     const file = tarballName(this.version, plat);
     const tmp = path.join(this.home, `${file}.part`);
     const github = `https://github.com/coder/code-server/releases/download/v${this.version}/${file}`;
-    const viaCloud = `${httpBase(this.config.cloudUrl)}/vscode-dist/${file}?node=${encodeURIComponent(this.config.nodeId || '')}&token=${encodeURIComponent(this.config.nodeToken || '')}`;
+    const viaCloud = this.distUrl(file);
     // GitHub first; if it crawls (mainland China), the same file through
     // AgentHub's own CDN.
     let ok = false;
@@ -120,22 +257,23 @@ export class CodeServer {
   }
 
   // false = gave up because it was too slow (only when bailOnSlow).
-  async download(url, dest, via, bailOnSlow) {
-    this.progress = { got: 0, total: 0, via };
+  async download(url, dest, via, bailOnSlow, progress = null) {
+    if (!progress) { this.progress = { got: 0, total: 0, via }; progress = this.progress; }
+    else Object.assign(progress, { got: 0, total: 0, via });
     const ac = new AbortController();
     const res = await this.fetch(url, { signal: ac.signal, redirect: 'follow' });
     if (!res.ok || !res.body) throw new Error(`${via} 下载失败: HTTP ${res.status}`);
-    this.progress.total = Number(res.headers.get('content-length')) || 0;
+    progress.total = Number(res.headers.get('content-length')) || 0;
     const out = fs.createWriteStream(dest);
     const t0 = Date.now();
     let slow = false;
     try {
       for await (const chunk of res.body) {
-        this.progress.got += chunk.length;
+        progress.got += chunk.length;
         if (!out.write(chunk)) await new Promise(r => out.once('drain', r));
         const dt = Date.now() - t0;
-        if (bailOnSlow && dt > SLOW_CHECK_AFTER_MS && this.progress.got / (dt / 1000) < SLOW_GITHUB_BYTES_PER_S
-            && this.progress.got < this.progress.total * 0.7) {
+        if (bailOnSlow && dt > SLOW_CHECK_AFTER_MS && progress.got / (dt / 1000) < SLOW_GITHUB_BYTES_PER_S
+            && progress.got < progress.total * 0.7) {
           slow = true; ac.abort(); break;
         }
       }
@@ -144,17 +282,17 @@ export class CodeServer {
     }
     await new Promise((resolve, reject) => out.end((e) => e ? reject(e) : resolve()));
     if (slow) return false;
-    if (this.progress.total && this.progress.got !== this.progress.total) throw new Error(`${via} 下载不完整`);
+    if (progress.total && progress.got !== progress.total) throw new Error(`${via} 下载不完整`);
     return true;
   }
 
   async start() {
     try { fs.unlinkSync(this.socketPath); } catch { /* none */ }
-    const config = path.join(this.home, 'config.yaml');
+    const config = this.configFile;
     // Our own config file, or code-server would create and read the user's
     // ~/.config/code-server/config.yaml.
     fs.writeFileSync(config, 'auth: none\ncert: false\n');
-    const userData = path.join(this.home, 'user-data');
+    const userData = this.userDataDir;
     seedSettings(path.join(userData, 'User', 'settings.json'));
     const log = fs.openSync(path.join(this.home, 'code-server.log'), 'a');
     const proc = spawn(this.bin, [
@@ -163,7 +301,7 @@ export class CodeServer {
       '--auth', 'none',
       '--disable-telemetry', '--disable-update-check', '--disable-workspace-trust',
       '--user-data-dir', userData,
-      '--extensions-dir', path.join(this.home, 'extensions'),
+      '--extensions-dir', this.extensionsDir,
       '--ignore-last-opened',
     ], { stdio: ['ignore', log, log], detached: true, env: { ...process.env, NODE_OPTIONS: '' } });
     fs.closeSync(log);
@@ -199,6 +337,28 @@ function seedSettings(file) {
     'security.workspace.trust.enabled': false,
     'telemetry.telemetryLevel': 'off',
   }, null, 2) + '\n');
+}
+
+// VS Code's settings.json allows comments and trailing commas.
+export function parseJsonc(text) {
+  let out = '';
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '"') {
+      let j = i + 1;
+      while (j < text.length && text[j] !== '"') j += text[j] === '\\' ? 2 : 1;
+      out += text.slice(i, j + 1);
+      i = j;
+    } else if (c === '/' && text[i + 1] === '/') {
+      while (i < text.length && text[i] !== '\n') i++;
+      out += '\n';
+    } else if (c === '/' && text[i + 1] === '*') {
+      i = text.indexOf('*/', i + 2);
+      if (i < 0) break;
+      i++;
+    } else out += c;
+  }
+  return JSON.parse(out.replace(/,(\s*[}\]])/g, '$1'));
 }
 
 // ---------------------------------------------------------------------------

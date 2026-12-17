@@ -1456,6 +1456,21 @@ export async function vscodeAccess(ctx, userId, { taskId, nodeId }) {
   return { nodeId, cwd };
 }
 
+// What the editor's side-bar Claude Code / Codex should run on, from the
+// choice the user made when opening it: 'native' (or nothing) = the node's
+// own login and config; a profile id = that relay profile — only the user's
+// own, only a relay one (a 本机账号 profile *is* the native choice), and
+// only for its own CLI.
+export async function vscodeAgentConfig(db, userId, { claudeProfileId, codexProfileId }) {
+  const pick = async (profileId, backend) => {
+    if (!profileId || profileId === 'native') return null;
+    const r = await resolveProfile(db, profileId, userId);
+    if (!r || r.kind === 'native' || r.backend !== backend) return null;
+    return r.provider;
+  };
+  return { claude: await pick(claudeProfileId, 'claude'), codex: await pick(codexProfileId, 'codex') };
+}
+
 // A terminal-only conversation: no agent, no model, nothing dispatched — the
 // node only ever hears about it when its terminal is opened. Same node rules
 // as any conversation, plus the terminal's own (node owner only).

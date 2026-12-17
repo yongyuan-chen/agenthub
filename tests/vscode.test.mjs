@@ -158,3 +158,55 @@ test('vscode relay: HTTP requests (with bodies, cookies, big responses) and WebS
     assert.equal(w.link.streams.size, 0);
   } finally { w.link.stop(); cs.close(); }
 });
+
+test('vscode: side-bar agents switch between the node\'s own config and an AgentHub relay', async () => {
+  const { CodeServer, parseJsonc } = await import('../packages/executor/src/vscode.mjs');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ahvs-cfg-'));
+  try {
+    const cs = new CodeServer({ config: { workRoot: '/w' }, home });
+    const file = path.join(home, 'user-data', 'User', 'settings.json');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    // The user's own settings, comments and all, survive.
+    fs.writeFileSync(file, '{\n  // mine\n  "editor.fontSize": 15,\n  "terminal.integrated.env.linux": {"FOO": "1"},\n  "terminal.integrated.env.osx": {"FOO": "1"},\n}\n');
+    cs.applyAgentConfig({ claude: { baseUrl: 'https://relay.x', apiKey: "k'1", model: 'opus' }, codex: { baseUrl: 'https://cx.x/v1', apiKey: 'ck', model: 'gpt-5.6' } });
+    let s = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.equal(s['editor.fontSize'], 15);
+    const env = Object.fromEntries(s['claudeCode.environmentVariables'].map(e => [e.name, e.value]));
+    assert.equal(env.ANTHROPIC_BASE_URL, 'https://relay.x');
+    assert.equal(env.ANTHROPIC_API_KEY, "k'1");
+    assert.equal(env.ANTHROPIC_MODEL, 'opus');
+    assert.equal(env.CLAUDE_CONFIG_DIR, '/w/claude-config');
+    assert.equal(s['claudeCode.disableLoginPrompt'], true);
+    const wrapper = s['chatgpt.cliExecutable'];
+    assert.equal(wrapper, path.join(home, 'codex-relay'));
+    assert.match(fs.readFileSync(path.join(home, 'codex-home', 'config.toml'), 'utf8'), /model_provider = "agenthub"[\s\S]*base_url = "https:\/\/cx.x\/v1"[\s\S]*env_key = "AGENTHUB_RELAY_KEY"/);
+    const term = s[process.platform === 'darwin' ? 'terminal.integrated.env.osx' : 'terminal.integrated.env.linux'];
+    assert.equal(term.FOO, '1');
+    assert.equal(term.AGENTHUB_RELAY_KEY, 'ck');
+    assert.equal(term.ANTHROPIC_BASE_URL, 'https://relay.x');
+    // The wrapper hands the relay home and key to whatever codex it runs.
+    fs.mkdirSync(path.join(home, 'extensions', 'openai.chatgpt-1', 'bin', 'x'), { recursive: true });
+    const fake = path.join(home, 'extensions', 'openai.chatgpt-1', 'bin', 'x', 'codex');
+    fs.writeFileSync(fake, '#!/bin/sh\necho "$CODEX_HOME|$AGENTHUB_RELAY_KEY|$1"\n', { mode: 0o755 });
+    const { execFileSync } = await import('node:child_process');
+    assert.equal(execFileSync(wrapper, ['app-server']).toString().trim(), `${path.join(home, 'codex-home')}|ck|app-server`);
+
+    // Back to the node's own config: everything AgentHub put there goes.
+    cs.applyAgentConfig({ claude: null, codex: null });
+    s = JSON.parse(fs.readFileSync(file, 'utf8'));
+    assert.equal(s['claudeCode.environmentVariables'], undefined);
+    assert.equal(s['chatgpt.cliExecutable'], undefined);
+    assert.deepEqual(s[process.platform === 'darwin' ? 'terminal.integrated.env.osx' : 'terminal.integrated.env.linux'], { FOO: '1' });
+    assert.equal(fs.existsSync(wrapper), false);
+    assert.deepEqual(parseJsonc('{"a": "x // not a comment", /* c */ "b": [1,],}'), { a: 'x // not a comment', b: [1] });
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
+});
+
+test('vscode: dist proxy serves only the pinned files', async () => {
+  const { distSource, VSCODE_EXTENSIONS } = await import('../packages/shared/vscode-tunnel.mjs');
+  assert.equal(distSource('code-server-4.151.0-linux-amd64.tar.gz'), 'https://github.com/coder/code-server/releases/download/v4.151.0/code-server-4.151.0-linux-amd64.tar.gz');
+  const cc = VSCODE_EXTENSIONS[0];
+  assert.equal(distSource(`Anthropic.claude-code-${cc.version}@linux-x64.vsix`), `https://open-vsx.org/api/Anthropic/claude-code/linux-x64/${cc.version}/file/Anthropic.claude-code-${cc.version}@linux-x64.vsix`);
+  assert.equal(distSource('Anthropic.claude-code-0.0.1@linux-x64.vsix'), null);
+  assert.equal(distSource('evil.tar.gz'), null);
+});

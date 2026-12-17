@@ -12,6 +12,8 @@ import { SessionPicker } from './sessionpicker.jsx';
 import { SubagentPanel } from './subagents.jsx';
 import { TerminalView } from './terminal.jsx';
 import { loadTail, saveTail } from './msg-cache.js';
+import { createPortal } from 'react-dom';
+import { ModalBackdrop } from './modal.jsx';
 
 // The tab is opened right away, inside the click — a window.open after the
 // API round trip would be eaten by popup blockers — and pointed at the
@@ -30,6 +32,81 @@ export async function openVscode(body) {
     w?.close();
     alert(`打不开 VS Code:${e.message}`);
   }
+}
+
+// Which credentials the editor's side-bar Claude Code / Codex use, chosen
+// once per node (then changeable through ⚙): {claude, codex}, each 'native'
+// (the node's own login/config) or a relay profile id.
+const VSCODE_AGENTS_KEY = 'agenthub_vscode_agents';
+function savedVscodeAgents(nodeId) {
+  try { return JSON.parse(localStorage.getItem(VSCODE_AGENTS_KEY) || '{}')[nodeId] || null; } catch { return null; }
+}
+function saveVscodeAgents(nodeId, agents) {
+  let all = {};
+  try { all = JSON.parse(localStorage.getItem(VSCODE_AGENTS_KEY) || '{}') || {}; } catch { /* reset */ }
+  all[nodeId] = agents;
+  localStorage.setItem(VSCODE_AGENTS_KEY, JSON.stringify(all));
+}
+
+function VscodeAgentsDialog({ nodeId, onCancel, onConfirm }) {
+  const [profiles, setProfiles] = useState(null);
+  const saved = savedVscodeAgents(nodeId);
+  const [claude, setClaude] = useState(saved?.claude || 'native');
+  const [codex, setCodex] = useState(saved?.codex || 'native');
+  useEffect(() => { loadProfiles({ fresh: true }).then(r => setProfiles(r.profiles || [])); }, []);
+  const relays = (backend) => (profiles || []).filter(p => p.kind !== 'native' && (p.backend || 'claude') === backend);
+  // An earlier pick that's since been deleted falls back to the node's own.
+  useEffect(() => {
+    if (!profiles) return;
+    if (claude !== 'native' && !relays('claude').some(p => p.id === claude)) setClaude('native');
+    if (codex !== 'native' && !relays('codex').some(p => p.id === codex)) setCodex('native');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profiles]);
+  const row = (label, value, set, backend) => (
+    <label className="vscode-agent-row">
+      <span>{label}</span>
+      <select value={value} onChange={e => set(e.target.value)} disabled={!profiles}>
+        <option value="native">节点自带配置(这台机器上的登录 / 配置)</option>
+        {relays(backend).map(p => <option key={p.id} value={p.id}>中转站档案:{p.name}{p.model ? ` · ${p.model}` : ''}</option>)}
+      </select>
+    </label>
+  );
+  return createPortal(
+    <ModalBackdrop onClose={onCancel}>
+      <div className="modal" onClick={e => e.stopPropagation()}>
+        <h2>VS Code 里的 Claude Code / Codex 用什么配置?</h2>
+        <p className="muted">
+          侧边栏的 Claude Code 和 Codex 运行在节点 {nodeId} 上。选「节点自带配置」就用这台机器自己的登录或配置;
+          选中转站档案就走 AgentHub 里设置的 API。VS Code 终端里的 claude / codex 命令也跟着用同一套。
+          以后可以点「VS Code」旁边的 ⚙ 修改。
+        </p>
+        {row('Claude Code', claude, setClaude, 'claude')}
+        {row('Codex', codex, setCodex, 'codex')}
+        <p className="muted small">第一次打开时节点会自动安装这两个扩展(约 600MB),装好后自动出现在侧边栏,无需刷新。</p>
+        <div className="modal-actions">
+          <button type="button" className="ghost" onClick={onCancel}>取消</button>
+          <button type="button" onClick={() => onConfirm({ claude, codex })} disabled={!profiles}>打开 VS Code</button>
+        </div>
+      </div>
+    </ModalBackdrop>,
+    document.body,
+  );
+}
+
+function VscodeButton({ task }) {
+  const [asking, setAsking] = useState(false);
+  const open = (agents) => openVscode({ taskId: task.id, agents });
+  return (
+    <>
+      <button type="button" className="ghost" title="在新标签页用 VS Code 打开这个对话的目录(运行在节点上)"
+        onClick={() => { const saved = savedVscodeAgents(task.node_id); if (saved) open(saved); else setAsking(true); }}>VS Code</button>
+      <button type="button" className="ghost vscode-agents-btn" title="VS Code 里 Claude Code / Codex 用的配置" onClick={() => setAsking(true)}>⚙</button>
+      {asking && (
+        <VscodeAgentsDialog nodeId={task.node_id} onCancel={() => setAsking(false)}
+          onConfirm={(agents) => { saveVscodeAgents(task.node_id, agents); setAsking(false); open(agents); }} />
+      )}
+    </>
+  );
 }
 import { SPAWN_TOOL_NAMES, CONTINUE_TOOL_NAME, isSubagentInternal } from './subagent-tree.js';
 import { useAttachments, AttachmentStrip, AttachButton, imageFilesFromPaste } from './composer.jsx';
@@ -1498,9 +1575,7 @@ export function TaskPane({ taskId, user, onClose, onOpenFiles, maximized, onTogg
           {onOpenFiles && task.node_id && (
             <button type="button" className="ghost" title="浏览这台机器上的文件" onClick={() => onOpenFiles(task.node_id)}>📁 文件</button>
           )}
-          {canTerminal && (
-            <button type="button" className="ghost" title="在新标签页用 VS Code 打开这个对话的目录(运行在节点上)" onClick={() => openVscode({ taskId: task.id })}>VS Code</button>
-          )}
+          {canTerminal && <VscodeButton task={task} />}
           {onToggleMaximize && (
             <button type="button" className="ghost pane-max-btn" onClick={onToggleMaximize}
               title={maximized ? '还原' : '最大化(占满工作区)'} aria-label={maximized ? '还原' : '最大化'}>
