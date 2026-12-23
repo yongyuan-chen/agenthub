@@ -1275,3 +1275,15 @@ button.pane-max-btn, button.pane-tree-btn { padding: 5px 9px; font-size: 13px; l
 .vscode-agent-row > span { width: 96px; flex: none; font-weight: 600; }
 .vscode-agent-row select { flex: 1; min-width: 0; }
 .vscode-agents-btn { padding-left: 6px; padding-right: 6px; margin-left: -6px; }
+
+/* Login page: the add-a-node guide beside the login card */
+.login-page { overflow-y: auto; align-items: safe center; }
+.login-main { display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-start; gap: 22px; width: 100%; }
+.login-guide { width: 480px; gap: 12px; }
+.login-guide h2 { margin: 0; font-size: 20px; color: var(--ink); }
+.login-guide > p { margin: 0; text-align: left; }
+.login-guide textarea { field-sizing: content; min-height: 2.6em; font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 13px; resize: none; overflow-wrap: anywhere; }
+.login-guide > button { padding: 9px 12px; font-size: 14px; margin-top: 0; }
+.login-guide-steps { margin: 2px 0 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; font-size: 13.5px; color: var(--fg); line-height: 1.55; }
+.login-guide code { font-size: 12.5px; overflow-wrap: anywhere; }
+.login-guide .small { font-size: 12.5px; }

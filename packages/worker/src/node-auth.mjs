@@ -13,6 +13,7 @@
 // node token never leaves the machine, so knowing a code only lets you see a
 // hostname and ask someone logged in to click 连接 — the same trust model as
 // a Tailscale login link.
+import { buildNodeInstallCommand } from '../../web/src/node-enrollment.js';
 const q = (db, sql, ...params) => db.prepare(sql).bind(...params);
 
 // Which installer a GET is asking for, or null for any other path. /i is the
@@ -78,3 +79,51 @@ export async function status(db, rawCode, now) {
 
 const ok = (body) => ({ status: 200, body: { ok: true, ...body } });
 const err = (status, message) => ({ status, body: { ok: false, error: message } });
+
+// `curl agenthub.win` (or wget, or PowerShell's curl/iwr): the home page as
+// plain text — how to add a node — instead of the SPA's HTML shell, which
+// is useless in a terminal. Browsers still get the app.
+export function isCliClient(userAgent = '') {
+  const ua = String(userAgent);
+  return /^(curl|wget|httpie|xh|aria2|libcurl|fetch)\b/i.test(ua) || /PowerShell/i.test(ua);
+}
+
+export function cliGuide(origin, { registrationOpen = true } = {}) {
+  const unix = buildNodeInstallCommand({ os: 'unix', origin });
+  const win = buildNodeInstallCommand({ os: 'windows', origin });
+  const account = registrationOpen ? '登录(没有账号可以当场注册)' : '登录(注册已关闭,请找管理员开账号)';
+  const accountEn = registrationOpen ? 'log in (or sign up)' : 'log in (sign-up is closed; ask the admin for an account)';
+  return [
+    '',
+    '  AgentHub · 自托管 AI 编码 agent 中枢 / self-hosted coding-agent hub',
+    `  ${origin}`,
+    '',
+    '  把一台机器接入成执行节点:Claude Code / Codex 在那台机器上跑,你在网页里和它对话。',
+    '  Turn a machine into an execution node: the agents run there, you chat from the web.',
+    '',
+    '  ── 添加节点 / Add a node ─────────────────────────────────────────',
+    '',
+    '  macOS / Linux:',
+    '',
+    `      ${unix}`,
+    '',
+    '  Windows (PowerShell):',
+    '',
+    `      ${win}`,
+    '',
+    '  ── 步骤 / Steps ──────────────────────────────────────────────────',
+    '',
+    '  1. 在要接入的机器上运行上面的命令。缺 Node.js / Git / Claude Code CLI 会自动装好。',
+    '     Run it on the machine to add. Missing Node.js / Git / the Claude Code CLI are installed for you.',
+    `  2. 终端会打印一个链接 ${origin}/connect/XXXX-XXXX(15 分钟内有效),命令会停在那里等你。`,
+    `     It prints a link like ${origin}/connect/XXXX-XXXX (valid 15 min) and waits.`,
+    `  3. 在任意设备的浏览器里打开这个链接,${account},点「连接」。`,
+    `     Open that link in any browser, ${accountEn}, and click Connect.`,
+    `  4. 命令自己跑完后节点就上线了:打开 ${origin} 新建对话、选这台节点即可。`,
+    `     When the command finishes the node is online: open ${origin}, start a conversation on it.`,
+    '',
+    '  命令里不含任何密钥,可以放心粘贴。装不上?网页首页有一段可以交给那台机器上的 AI 代装的提示词。',
+    '  The command carries no secrets. Stuck? The web page has a prompt you can hand to an AI on that machine.',
+    '',
+  ].join('\n');
+}

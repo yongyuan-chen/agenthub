@@ -157,6 +157,15 @@ export default {
       return Response.json(resBody, { status });
     }
 
+    // The home page, for a terminal: how to add a node, as text.
+    if (pathname === '/' && request.method === 'GET' && nodeAuth.isCliClient(request.headers.get('user-agent') || '')) {
+      let registrationOpen = true;
+      try { registrationOpen = (await accounts.registrationStatus(env.DB)).open; } catch { /* default open */ }
+      return new Response(nodeAuth.cliGuide(url.origin, { registrationOpen }), {
+        headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', vary: 'user-agent' },
+      });
+    }
+
     // The installers are static assets, but the one-liner shouldn't have to
     // tell them where they came from — fill in this site's origin so
     // `curl -fsSL <site>/i | bash` is the whole command.
