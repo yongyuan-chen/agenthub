@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { api } from './api.js';
 import { fmtAge } from './format.js';
 import { ModalBackdrop } from './modal.jsx';
+import { nodeName } from './store.js';
 
 // Shared by draftpane.jsx (pick a session to start a new chat from) and
 // task.jsx (switch an already-open task to a different session) — lists
@@ -18,7 +19,7 @@ export function SessionPicker({ nodeId, path, onPick, onClose }) {
     <ModalBackdrop onClose={onClose}>
       <div className="modal" onClick={e => e.stopPropagation()}>
         <h2>选择已有会话</h2>
-        <p className="muted">在节点「{nodeId}」的 {path} 目录下找到的 Claude Code 会话,点击继续。</p>
+        <p className="muted">在节点「{nodeName(nodeId)}」的 {path} 目录下找到的 Claude Code 会话,点击继续。</p>
         {sessions === null && <div className="muted">加载中…</div>}
         {err && <div className="err">{err}</div>}
         {sessions && !sessions.length && <div className="muted">没有找到已有会话</div>}

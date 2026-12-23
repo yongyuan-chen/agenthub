@@ -2,6 +2,7 @@
 // subscribe via useSyncExternalStore. Scale (1 user, hundreds of tasks) makes
 // full re-render on change perfectly fine.
 import { RUNNING_STATUSES } from './elapsed.js';
+import { nodeDisplayName } from './node-enrollment.js';
 
 let version = 0;
 const listeners = new Set();
@@ -349,4 +350,11 @@ export function applyWsMessage(msg) {
     default: return;
   }
   bump();
+}
+
+// What to call a node on screen: its name (renamable in 节点管理), else its
+// id — for any place that only has the id in hand.
+export function nodeName(nodeId) {
+  const n = nodeId ? state.nodes.get(nodeId) : null;
+  return (n && nodeDisplayName(n)) || nodeId || '';
 }

@@ -2,7 +2,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import { api } from './api.js';
 import {
   state, taskMessages, addMessage, setMessageWindow, bump, taskPendingMessages, setPendingMessages, upsertPendingMessage,
-  isTaskUnread, setTaskSeen, resetMessages, messageLoadGuard, acceptMessageResetSeq,
+  isTaskUnread, setTaskSeen, resetMessages, messageLoadGuard, acceptMessageResetSeq, nodeName,
 } from './store.js';
 import { renderMarkdown } from './md.js';
 import { STATUS_META } from './board.jsx';
@@ -14,6 +14,9 @@ import { TerminalView } from './terminal.jsx';
 import { loadTail, saveTail } from './msg-cache.js';
 import { createPortal } from 'react-dom';
 import { ModalBackdrop } from './modal.jsx';
+import { SPAWN_TOOL_NAMES, CONTINUE_TOOL_NAME, isSubagentInternal } from './subagent-tree.js';
+import { useAttachments, AttachmentStrip, AttachButton, imageFilesFromPaste } from './composer.jsx';
+import { NATIVE_MODELS, nativeModelLabel, authModeOf } from './native-auth.js';
 
 // The tab is opened right away, inside the click — a window.open after the
 // API round trip would be eaten by popup blockers — and pointed at the
@@ -76,7 +79,7 @@ function VscodeAgentsDialog({ nodeId, onCancel, onConfirm }) {
       <div className="modal" onClick={e => e.stopPropagation()}>
         <h2>VS Code 里的 Claude Code / Codex 用什么配置?</h2>
         <p className="muted">
-          侧边栏的 Claude Code 和 Codex 运行在节点 {nodeId} 上。选「节点自带配置」就用这台机器自己的登录或配置;
+          侧边栏的 Claude Code 和 Codex 运行在节点 {nodeName(nodeId)} 上。选「节点自带配置」就用这台机器自己的登录或配置;
           选中转站档案就走 AgentHub 里设置的 API。VS Code 终端里的 claude / codex 命令也跟着用同一套。
           以后可以点「VS Code」旁边的 ⚙ 修改。
         </p>
@@ -108,9 +111,6 @@ function VscodeButton({ task }) {
     </>
   );
 }
-import { SPAWN_TOOL_NAMES, CONTINUE_TOOL_NAME, isSubagentInternal } from './subagent-tree.js';
-import { useAttachments, AttachmentStrip, AttachButton, imageFilesFromPaste } from './composer.jsx';
-import { NATIVE_MODELS, nativeModelLabel, authModeOf } from './native-auth.js';
 
 export function Md({ text }) {
   // The {__html} object itself is memoized, not just the string: React 19
@@ -1544,7 +1544,7 @@ export function TaskPane({ taskId, user, onClose, onOpenFiles, maximized, onTogg
             {!isCreator && task.owner_username && <span className="chip owner-chip" title="创建者">{task.owner_username}</span>}
             {task.lease === 'human' && <span className="chip st-waiting">IDE 接管中</span>}
             <ModelChip task={task} isCreator={isCreator} />
-            <span className="muted">{task.node_id}</span>
+            <span className="muted" title={task.node_id}>{nodeName(task.node_id)}</span>
             {/* A conversation that hasn't spent anything yet has nothing to
                 say here — $0.000 is a chip's worth of width for no
                 information, and width is the scarce thing in a tiled pane.
@@ -1761,7 +1761,7 @@ export function TaskPane({ taskId, user, onClose, onOpenFiles, maximized, onTogg
         </div>
       )}
       {tab === 'term' && !canTerminal && (
-        <div className="tab-scroll"><div className="muted terminal-denied">终端只对节点主人开放:shell 以节点 {task.node_id} 上的系统用户身份运行。</div></div>
+        <div className="tab-scroll"><div className="muted terminal-denied">终端只对节点主人开放:shell 以节点 {nodeName(task.node_id)} 上的系统用户身份运行。</div></div>
       )}
 
       {tab === 'info' && (
@@ -1769,7 +1769,7 @@ export function TaskPane({ taskId, user, onClose, onOpenFiles, maximized, onTogg
           <dl>
             <dt>任务 ID</dt><dd><code>{task.id}</code></dd>
             <dt>会话 ID</dt><dd><code>{task.session_id || '—'}</code></dd>
-            <dt>节点</dt><dd>{task.node_id}</dd>
+            <dt>节点</dt><dd>{nodeName(task.node_id)}{nodeName(task.node_id) !== task.node_id && <span className="muted"> ({task.node_id})</span>}</dd>
             <dt>仓库</dt><dd>{task.repo_url || '(无,scratch 目录)'}</dd>
             {/* No branch_name means no worktree was made: the agent works
                 directly in the directory above. Showing a `task/<id>` branch

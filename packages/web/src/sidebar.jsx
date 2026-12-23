@@ -1,7 +1,7 @@
 import React, { useRef, useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from './api.js';
-import { state, bump, taskInScope, cacheForScope, scopeKeyOf, isTaskUnread, unreadForScope, runningForScope } from './store.js';
+import { state, bump, taskInScope, cacheForScope, scopeKeyOf, isTaskUnread, unreadForScope, runningForScope, nodeName } from './store.js';
 import { STATUS_META, AddNodeModal, ArchivedModal, NodeManageModal, ProjectMembersModal, CreateProjectModal, nodeCliOutdated } from './board.jsx';
 import { fmtAge, fmtDuration } from './format.js';
 import { RUNNING_STATUSES, elapsedOf, useNow } from './elapsed.js';
@@ -267,7 +267,7 @@ export function Sidebar({ open, selectedTaskId, openPanes, onNewDraft, onSelect,
               <span className="sidebar-item-meta">
                 <span className="chip source-chip">历史 · 未接入</span>
                 {source.stale && <span className="chip st-waiting">暂不可刷新</span>}
-                <span className="muted">{source.nodeId} · {fmtAge(source.mtime)}</span>
+                <span className="muted">{nodeName(source.nodeId)} · {fmtAge(source.mtime)}</span>
               </span>
             </button>
           );

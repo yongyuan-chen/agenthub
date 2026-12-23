@@ -19,3 +19,14 @@ test('home page: terminals get the add-a-node guide, browsers the app', () => {
   assert.match(text, /当场注册/);
   assert.match(cliGuide('https://agenthub.win', { registrationOpen: false }), /注册已关闭/);
 });
+
+test('nodeName: a renamed node shows its name, an unknown one its id', async () => {
+  const { state, nodeName } = await import('../packages/web/src/store.js');
+  state.nodes.set('gpu31', { id: 'gpu31', name: 'A100 训练机' });
+  state.nodes.set('mac', { id: 'mac', name: '' });
+  assert.equal(nodeName('gpu31'), 'A100 训练机');
+  assert.equal(nodeName('mac'), 'mac');
+  assert.equal(nodeName('elsewhere'), 'elsewhere');
+  assert.equal(nodeName(null), '');
+  state.nodes.delete('gpu31'); state.nodes.delete('mac');
+});

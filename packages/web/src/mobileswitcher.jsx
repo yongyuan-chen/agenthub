@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { STATUS_META } from './board.jsx';
 import { fmtAge, fmtDuration } from './format.js';
 import { RUNNING_STATUSES, elapsedOf, useNow } from './elapsed.js';
+import { nodeName } from './store.js';
 
 function rowMeta(item, now) {
   if (item.kind === 'source') return { label: '历史 · 未接入', cls: 'source-chip', age: fmtAge(item.mtime) };
@@ -27,7 +28,7 @@ function ConversationRow({ item, now, active, open, onSelect, onClose }) {
         <span className="mobile-switcher-title">{item.title}</span>
         <span className="mobile-switcher-meta">
           <span className={`chip ${meta.cls}`}>{meta.label}</span>
-          {item.nodeId && <span>{item.nodeId}</span>}
+          {item.nodeId && <span>{nodeName(item.nodeId)}</span>}
           {meta.age && <span>{meta.age}</span>}
           {open && <span>已打开</span>}
         </span>

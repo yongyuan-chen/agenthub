@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api } from './api.js';
-import { state, cacheForScope, scopeKeyOf, bump } from './store.js';
+import { state, cacheForScope, scopeKeyOf, bump, nodeName } from './store.js';
 import { fmtAge } from './format.js';
 import { ConversationMessages } from './task.jsx';
 
@@ -148,7 +148,7 @@ export function ConversationSourcePane({ source, onActivated, onClose, maximized
           <h2>{source.preview || 'Claude Code 历史对话'}</h2>
           <div className="card-meta">
             <span className="chip source-chip">尚未接入</span>
-            <span className="muted">{source.nodeId} · {fmtAge(source.mtime)} 前</span>
+            <span className="muted">{nodeName(source.nodeId)} · {fmtAge(source.mtime)} 前</span>
           </div>
         </div>
         {onToggleMaximize && (

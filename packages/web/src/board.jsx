@@ -370,7 +370,7 @@ export function NodeManageModal({ user, onClose }) {
     <ModalBackdrop onClose={onClose}>
       <div className="modal" onClick={e => e.stopPropagation()}>
         <h2>节点管理</h2>
-        <p className="muted">个人视角始终显示你拥有的全部节点,不受项目绑定影响。在项目视角下,这里除了显示绑定到该项目的节点,也会显示你个人的其他节点,方便直接勾选归属;勾选项目会把节点加入该项目(不会影响它在你个人视角下的可见性),一个节点可以同时属于多个项目。</p>
+        <p className="muted">点节点名字或旁边的 ✎ 可以重命名(只改显示的名字,节点 ID 不变)。个人视角始终显示你拥有的全部节点,不受项目绑定影响。在项目视角下,这里除了显示绑定到该项目的节点,也会显示你个人的其他节点,方便直接勾选归属;勾选项目会把节点加入该项目(不会影响它在你个人视角下的可见性),一个节点可以同时属于多个项目。</p>
         {!nodes.length && <p className="muted">当前视角下还没有节点</p>}
         {nodes.length > 0 && (
           <div className="archived-list">
@@ -389,12 +389,18 @@ export function NodeManageModal({ user, onClose }) {
                         onKeyDown={e => { if (e.key === 'Enter') saveRename(n); if (e.key === 'Escape') setRenamingId(null); }}
                       />
                     ) : (
-                      <span
-                        className={isMine ? 'editable-title' : ''} title={isMine ? '点击重命名' : n.id}
-                        onClick={isMine ? () => startRename(n) : undefined}
-                      >
-                        {n.name || n.id}
-                      </span>
+                      <>
+                        <span
+                          className={isMine ? 'editable-title' : ''} title={isMine ? `点击重命名(节点 ID:${n.id})` : n.id}
+                          onClick={isMine ? () => startRename(n) : undefined}
+                        >
+                          {n.name || n.id}
+                        </span>
+                        {isMine && (
+                          <button type="button" className="ghost node-rename-btn" title="重命名" aria-label={`重命名 ${n.name || n.id}`} onClick={() => startRename(n)}>✎</button>
+                        )}
+                        {n.name && n.name !== n.id && <span className="muted node-id-hint">{n.id}</span>}
+                      </>
                     )}
                   </span>
                   {state.activeTeamId && n.owner_username && (
