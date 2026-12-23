@@ -161,7 +161,10 @@ export default {
     if (pathname === '/' && request.method === 'GET' && nodeAuth.isCliClient(request.headers.get('user-agent') || '')) {
       let registrationOpen = true;
       try { registrationOpen = (await accounts.registrationStatus(env.DB)).open; } catch { /* default open */ }
-      return new Response(nodeAuth.cliGuide(url.origin, { registrationOpen }), {
+      // A bare `curl agenthub.win` arrives over http; the commands it prints
+      // should still be the https ones.
+      const origin = url.protocol === 'http:' && !/^(localhost|127\.|\[::1\])/.test(url.hostname) ? `https://${url.host}` : url.origin;
+      return new Response(nodeAuth.cliGuide(origin, { registrationOpen }), {
         headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', vary: 'user-agent' },
       });
     }
