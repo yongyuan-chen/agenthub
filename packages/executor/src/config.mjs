@@ -43,7 +43,20 @@ export function keepIsolatedTranscripts(file) {
   try { fs.writeFileSync(file, JSON.stringify(settings, null, 2) + '\n'); } catch { /* best effort */ }
 }
 
+// An npm-installed codex/claude is a `#!/usr/bin/env node` script, and on a
+// machine whose only node is the portable one the installer brought
+// (~/.agenthub/node-runtime) the service's PATH has no node at all: the CLI
+// installs fine and then can't run. Last in line, so it never shadows a node
+// the user has.
+export function addOwnNodeToPath(env = process.env, execPath = process.execPath) {
+  const key = Object.keys(env).find(k => k.toUpperCase() === 'PATH') || 'PATH';
+  const dirs = (env[key] || '').split(path.delimiter).filter(Boolean);
+  const own = path.dirname(execPath);
+  if (!dirs.includes(own)) env[key] = [...dirs, own].join(path.delimiter);
+}
+
 export function loadConfig(explicitPath) {
+  addOwnNodeToPath();
   const p = explicitPath
     || process.env.AGENTHUB_CONFIG
     || path.join(os.homedir(), '.agenthub', 'executor.config.json');
@@ -58,6 +71,7 @@ export function loadConfig(explicitPath) {
   const provider = { ...DEFAULTS.provider, ...(raw.anthropic || {}), ...(raw.provider || {}) };
   const cfg = { ...DEFAULTS, ...raw, provider };
   delete cfg.anthropic;
+  cfg.configFile = p;   // cli-login.mjs records a CLI it installed here
   for (const key of ['cloudUrl', 'nodeId', 'nodeToken']) {
     if (!cfg[key]) throw new Error(`Config missing required field: ${key}`);
   }

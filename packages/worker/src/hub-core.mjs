@@ -13,7 +13,7 @@
 //   listSessions(nodeId, path)    -> Promise<{sessions}|null> (same shape, lists existing claude sessions for a path)
 //   push(payload, ownerUserId)    -> void    (web push fan-out, fire and forget)
 //   now()                         -> epoch ms
-import { userCanTransition, ulid, sha256Hex, MAX_IMAGES_PER_MESSAGE, MAX_ATTACHMENT_TOTAL_RAW_BYTES, ALLOWED_IMAGE_MIME_TYPES, PROTOCOL_VERSION, BACKENDS, DEFAULT_BACKEND, isValidClientMessageId, OUTBOUND_MESSAGE_TTL_MS, FEATURE_MESSAGE_ACK, FEATURE_TASK_IMAGES, FEATURE_FILE_IO, FEATURE_SESSION_FORK, FEATURE_MESSAGE_REWIND, FEATURE_CLI_UPGRADE, FEATURE_MULTI_AGENT, FEATURE_NATIVE_AUTH, FEATURE_NODE_SESSIONS, FEATURE_TERMINAL, FEATURE_VSCODE, PROJECT_KINDS, DEFAULT_PROJECT_KIND, MAX_FILE_READ_BYTES } from '../../shared/protocol.mjs';
+import { userCanTransition, ulid, sha256Hex, MAX_IMAGES_PER_MESSAGE, MAX_ATTACHMENT_TOTAL_RAW_BYTES, ALLOWED_IMAGE_MIME_TYPES, PROTOCOL_VERSION, BACKENDS, DEFAULT_BACKEND, isValidClientMessageId, OUTBOUND_MESSAGE_TTL_MS, FEATURE_MESSAGE_ACK, FEATURE_TASK_IMAGES, FEATURE_FILE_IO, FEATURE_SESSION_FORK, FEATURE_MESSAGE_REWIND, FEATURE_CLI_UPGRADE, FEATURE_MULTI_AGENT, FEATURE_NATIVE_AUTH, FEATURE_CLI_LOGIN, FEATURE_NODE_SESSIONS, FEATURE_TERMINAL, FEATURE_VSCODE, PROJECT_KINDS, DEFAULT_PROJECT_KIND, MAX_FILE_READ_BYTES } from '../../shared/protocol.mjs';
 import * as accounts from './accounts.mjs';
 import { hashPassword } from './auth.mjs';
 import { cachedCliVersions } from './cli-releases.mjs';
@@ -2621,6 +2621,27 @@ export async function api(ctx, method, pathname, body) {
     if (!node || node.owner_user_id !== userId) return err(404, 'node not found');
     if (!ctx.sendToNode(route[1], { t: 'probe_native_auth' })) return err(409, '节点不在线');
     return ok({});
+  }
+  // Signing a node's own claude/codex in from the board. Owner only: the
+  // account ends up on their machine. The pasted authorization code passes
+  // straight through to the node and is never written anywhere here.
+  if (method === 'POST' && route[0] === 'nodes' && route.length === 3 && route[2] === 'cli-login') {
+    const nodeId = route[1];
+    const { action, backend } = body || {};
+    if (!BACKENDS.includes(backend)) return err(400, 'unknown backend');
+    if (!['install', 'start', 'code', 'status', 'cancel'].includes(action)) return err(400, 'unknown action');
+    const node = await q(ctx.db, 'SELECT owner_user_id FROM nodes WHERE id = ?', nodeId).first();
+    if (!node || node.owner_user_id !== userId) return err(404, 'node not found');
+    if (!(await nodeSupports(ctx.db, nodeId, FEATURE_CLI_LOGIN))) {
+      return err(409, '这个节点的 AgentHub 版本还不支持在网页里登录,等它自动升级(约 2-3 分钟)后再试;也可以在它的终端里运行 claude auth login / codex login');
+    }
+    const login = await ctx.cliLogin(nodeId, {
+      action, backend,
+      method: body.method === 'console' ? 'console' : null,
+      ...(action === 'code' ? { code: String(body.code || '').slice(0, 2000) } : {}),
+    });
+    if (!login) return err(504, '节点没有响应,可能已离线');
+    return ok({ login });
   }
   if (method === 'POST' && route[0] === 'nodes' && route.length === 3 && route[2] === 'rename') {
     const nodeId = route[1];

@@ -48,6 +48,18 @@ export function nativeBackendsFor(node, userId) {
   return Object.keys(BACKEND_LABELS).filter(b => node.nativeAuth[b]?.loggedIn);
 }
 
+// What the 「登录」 button next to a CLI should do, or null for none. A CLI
+// that already runs on a relay or cloud provider set up on the machine keeps
+// using it whatever account is signed in, so no login is offered over one.
+export function loginActionFor(backend, info, cliVersions) {
+  if (!info && cliVersions?.[backend] === undefined) return { mode: 'install', text: '安装并登录' };
+  if (!info?.loggedIn) return { mode: 'login', text: '登录' };
+  if (backend === 'claude' ? info.method === 'claude.ai' && !info.customEndpoint : info.method === 'chatgpt' && !info.customProvider) {
+    return { mode: 'switch', text: '换账号' };
+  }
+  return null;
+}
+
 // The "API vs 账号直连" badge's words and hover text, shared by the new-chat
 // pane and the conversation header so the two can't describe it differently.
 export function authModeOf(native, baseUrl = '') {

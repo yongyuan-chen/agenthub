@@ -234,10 +234,13 @@ export const FEATURE_TERMINAL_RELAY = 'terminal-relay';
 // and serving code-server through it (executor/src/vscode.mjs). Not
 // advertised where code-server doesn't run (Windows).
 export const FEATURE_VSCODE = 'vscode';
+// Answers {t:'cli_login'}: installs claude/codex if missing and drives the
+// CLI's own sign-in from the board (executor/src/cli-login.mjs).
+export const FEATURE_CLI_LOGIN = 'cli-login';
 export const EXECUTOR_FEATURES = [
   FEATURE_MESSAGE_ACK, FEATURE_TASK_IMAGES, FEATURE_FILE_IO, FEATURE_SESSION_FORK, FEATURE_CLI_UPGRADE,
   FEATURE_MULTI_AGENT, FEATURE_MESSAGE_REWIND, FEATURE_NATIVE_AUTH, FEATURE_NODE_SESSIONS, FEATURE_TERMINAL,
-  FEATURE_TERMINAL_RELAY, FEATURE_VSCODE,
+  FEATURE_TERMINAL_RELAY, FEATURE_VSCODE, FEATURE_CLI_LOGIN,
 ];
 
 // Caps for the file browser, shared so the executor and the cloud agree.

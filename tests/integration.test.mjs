@@ -4107,6 +4107,27 @@ test('native auth report: sanitized, shown on the node, and offered by setup-sta
   assert.equal((await core.api({ ...cloud.ctx, userId: 'user-bob' }, 'POST', '/api/nodes/mac-login/probe-native-auth', {})).status, 404);
 });
 
+test('cli login: owner only, node must support it, and only known fields reach the node', async () => {
+  const cloud = makeCloud();
+  await enrollNode(cloud, 'mac-signin');
+  const url = '/api/nodes/mac-signin/cli-login';
+  const hello = (features) => core.handleHello(cloud.ctx, 'mac-signin', { t: 'hello', nodeId: 'mac-signin', protocolVersion: PROTOCOL_VERSION, backends: ['claude'], features, tasks: [] });
+  const sent = [];
+  const ctx = { ...cloud.ctx, cliLogin: async (nodeId, cmd) => { sent.push({ nodeId, ...cmd }); return { phase: 'waiting' }; } };
+  const call = (body, over = {}) => core.api({ ...ctx, ...over }, 'POST', url, body);
+  await hello([]);
+  assert.equal((await call({ action: 'start', backend: 'claude' })).status, 409);
+  await hello(['cli-login']);
+  assert.equal((await call({ action: 'start', backend: 'claude' }, { userId: 'user-bob' })).status, 404);
+  assert.equal((await call({ action: 'start', backend: 'bash' })).status, 400);
+  assert.equal((await call({ action: 'exec', backend: 'claude' })).status, 400);
+  assert.equal(sent.length, 0);
+  const r = await call({ action: 'code', backend: 'claude', code: 'a#b', method: '--evil', t: 'upgrade_cli' });
+  assert.deepEqual(r.body.login, { phase: 'waiting' });
+  assert.deepEqual(sent, [{ nodeId: 'mac-signin', action: 'code', backend: 'claude', method: null, code: 'a#b' }]);
+  assert.equal((await call({ action: 'status', backend: 'claude' }, { cliLogin: async () => null })).status, 504);
+});
+
 // ---- Phase 3: admin user management + global overview ----
 
 test('admin users: non-admin gets 403 on every admin user-management route', async () => {

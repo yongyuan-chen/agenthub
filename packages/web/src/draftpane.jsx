@@ -5,6 +5,7 @@ import { AddNodeModal, NodeManageModal } from './board.jsx';
 import { state, upsertTask, bump } from './store.js';
 import { InheritList } from './inherit.jsx';
 import { useAttachments, AttachmentStrip, AttachButton, imageFilesFromPaste } from './composer.jsx';
+import { NodeAuthStatus } from './cli-login.jsx';
 import { BACKEND_LABELS, NATIVE_MODELS, nativeBackendsFor, authModeOf } from './native-auth.js';
 
 // Below this many options, show them as inline selectable chips instead of
@@ -427,16 +428,21 @@ export function DraftPane({ onCreated, onClose, maximized, onToggleMaximize, onO
           {multiAgent && (
             <div className="muted">多 agent 编排项目:和你对话的 agent 会把需求拆开派给 subagent,只能使用 Claude Code 档案。</div>
           )}
-          {nativeMode && (
-            <div className="muted">这台机器上的 {nativeBackends.map(b => BACKEND_LABELS[b]).join(' / ')} 已登录官方账号,直接用它的账号和额度。</div>
+          {selectedNode && selectedNode.owner_user_id === userId && (
+            <div className="draft-node-auth">
+              <NodeAuthStatus
+                key={selectedNode.id} node={selectedNode} isMine autoProbe backends={multiAgent ? ['claude'] : undefined}
+                onLoggedIn={(b) => { setUseRelay(false); setNativeChoice({ backend: b, model: '' }); }}
+              />
+            </div>
           )}
           {!nativeMode && nativeBackends.length > 0 && (
             <div className="muted"><button type="button" className="ghost link" onClick={() => setUseRelay(false)}>← 改用这台机器的官方账号</button></div>
           )}
           {!nativeMode && !multiAgent && !profiles.some(p => p.backend === 'codex') && (
             <div className="muted">
-              想用 Codex 对话?先到「<button type="button" className="ghost link" onClick={() => onOpenSettings?.()}>设置 → 模型档案</button>」
-              新建一个后端选 Codex 的档案(中转站需支持 <code>/v1/responses</code>),再回这里选它。跑它的节点上也要装好 <code>codex</code> CLI。
+              想用 Codex 对话?在上面登录 Codex 账号,或者到「<button type="button" className="ghost link" onClick={() => onOpenSettings?.()}>设置 → 模型档案</button>」
+              新建一个后端选 Codex 的档案(中转站需支持 <code>/v1/responses</code>),再回这里选它。跑它的节点上也要装好 <code>codex</code> CLI(上面的「安装并登录」会装)。
             </div>
           )}
 

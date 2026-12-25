@@ -1292,3 +1292,17 @@ button.pane-max-btn, button.pane-tree-btn { padding: 5px 9px; font-size: 13px; l
 .node-rename-btn { padding: 0 6px; margin-left: 4px; font-size: 13px; line-height: 1.6; color: var(--muted); }
 .node-rename-btn:hover { color: var(--brand-deep, var(--fg)); }
 .node-id-hint { margin-left: 6px; font-size: 11.5px; }
+
+/* A node's own claude/codex account: status + sign-in */
+.draft-node-auth, .node-auth-panel { display: flex; flex-flow: row wrap; align-items: center; gap: 6px 10px; font-size: 12.5px; }
+.draft-node-auth { flex-basis: 100%; }
+.node-auth-item { display: inline-flex; align-items: center; gap: 6px; }
+button.node-login-btn { padding: 3px 12px; font-size: 12.5px; line-height: 1.5; margin: 0; }
+.cli-login { width: min(520px, 94vw); }
+.cli-login p { margin: 0; line-height: 1.6; }
+.cli-login-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 14px; line-height: 1.6; }
+.cli-login-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0; }
+.cli-login-actions input { flex: 1; min-width: 160px; }
+.cli-login-code { font-size: 20px; font-weight: 600; letter-spacing: 2px; padding: 4px 12px; user-select: all; }
+.btn-link { display: inline-block; padding: 8px 14px; border-radius: 10px; background: var(--brand-deep); color: #fff; text-decoration: none; font-weight: 600; font-size: 14px; }
+.ok-text { color: var(--green); font-weight: 600; }

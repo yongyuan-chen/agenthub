@@ -5,11 +5,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { externalSessionHistoryPage, listExternalSessions, listExternalSessionsForPaths } from './sessions.mjs';
 import { backendFor, backendByName } from './backends.mjs';
-import { cliState, cliVersions } from './cli-upgrade.mjs';
+import { cliState, cliVersions, refreshCliState } from './cli-upgrade.mjs';
 import { listDir, readFile, writeFile } from './files.mjs';
 import { PROTOCOL_VERSION, EXECUTOR_FEATURES, FEATURE_VSCODE } from '../../shared/protocol.mjs';
 import { detectNativeAuth, resetShellEnvCache } from './native-auth.mjs';
 import { TerminalManager } from './terminal.mjs';
+import { CliLogin } from './cli-login.mjs';
 import { VscodeLink, codeServerPlatform } from './vscode.mjs';
 
 // Which agent CLIs this machine can actually run. The probe itself (and its
@@ -85,6 +86,7 @@ export class CloudLink {
     this._terminals = null;
     this._termRelays = new Map();   // taskId -> { ws, open, pending }
     this._vscode = null;
+    this._cliLogin = null;
   }
 
   // 「VS Code」 tunnel, created the first time the relay asks for it.
@@ -97,6 +99,22 @@ export class CloudLink {
       });
     }
     return this._vscode;
+  }
+
+  // 「登录」 on the board: this machine's own claude/codex account.
+  get cliLogin() {
+    if (!this._cliLogin) {
+      this._cliLogin = new CliLogin({
+        config: this.config,
+        onChange: async ({ installed }) => {
+          // A new CLI changes what this node can run at all, which only the
+          // hello says.
+          if (installed) { refreshCliState(this.config); this._sendHello(); }
+          await this._reportNativeAuth({ force: true });
+        },
+      });
+    }
+    return this._cliLogin;
   }
 
   // Created on first use: probing for tmux/python3/systemd-run spawns a few
@@ -221,6 +239,7 @@ export class CloudLink {
     this._termRelays.clear();
     this._terminals?.shutdown();
     this._vscode?.stop();
+    this._cliLogin?.stop();
     clearInterval(this.nativeAuthTimer);
     clearInterval(this.hbTimer);
     clearInterval(this.supervisorTimer);
@@ -425,6 +444,11 @@ export class CloudLink {
       case 'probe_native_auth':
         resetShellEnvCache();
         this._reportNativeAuth({ force: true });
+        break;
+      case 'cli_login':
+        this.cliLogin.handle(msg)
+          .catch(e => ({ phase: 'failed', error: e.message }))
+          .then(state => this._send({ t: 'cli_login_result', requestId: msg.requestId, state }));
         break;
       case 'browse':
         this._send({ t: 'browse_result', requestId: msg.requestId, entries: listDirs(msg.path) });

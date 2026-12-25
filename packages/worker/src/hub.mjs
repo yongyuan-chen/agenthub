@@ -76,6 +76,8 @@ export class Hub {
       writeFile: (nodeId, path, content, expectedMtime) =>
         this.askNode(nodeId, { t: 'write_file', path, content, expectedMtime }, 20_000),
       // Whole machine, both CLIs — has to stat every transcript on the box.
+      // `start` answers once the CLI has printed its link (up to 10s).
+      cliLogin: (nodeId, cmd) => this.askNode(nodeId, { t: 'cli_login', ...cmd }, 20_000).then(r => r?.state ?? null),
       listNodeSessions: (nodeId) => this.askNode(nodeId, { t: 'list_node_sessions' }, 15_000)
         .then(r => (r ? { sessions: r.sessions || [] } : null)),
       listProjectSessions: (nodeId, paths) => this.askNode(nodeId, { t: 'list_project_sessions', paths }, 12_000)

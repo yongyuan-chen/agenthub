@@ -176,6 +176,8 @@ export const api = {
   // backend omitted = every installed CLI on that machine.
   upgradeNodeCli: (id, backend) => req('POST', `/api/nodes/${id}/cli-upgrade`, { backend: backend ?? null }),
   probeNodeNativeAuth: (id) => req('POST', `/api/nodes/${id}/probe-native-auth`, {}),
+  // action: install | start | code | status | cancel — see executor cli-login.mjs
+  nodeCliLogin: (id, body) => req('POST', `/api/nodes/${id}/cli-login`, body),
   setNodeAutoUpgrade: (id, enabled) => req('POST', `/api/nodes/${id}/auto-upgrade`, { enabled }),
   vapid: () => req('GET', '/api/vapid'),
   subscribePush: (subscription) => req('POST', '/api/push/subscribe', { subscription }),
