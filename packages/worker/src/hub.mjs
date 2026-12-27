@@ -2,6 +2,7 @@
 // API), serializes all D1 writes, runs the heartbeat alarm. Logic lives in
 // hub-core.mjs; this class only binds infrastructure.
 import * as core from './hub-core.mjs';
+import * as openApi from './open-api.mjs';
 import { refreshCliVersions } from './cli-releases.mjs';
 import { pushAll } from './push.mjs';
 import { sha256Hex, ulid, FEATURE_TERMINAL_RELAY } from '../../shared/protocol.mjs';
@@ -250,9 +251,16 @@ export class Hub {
         body = Object.fromEntries(url.searchParams);
       }
       const teamId = request.headers.get('x-team-id') || null;
-      const invoke = () => core.api(this.ctx(userId, teamId), request.method, url.pathname, body);
+      // An account API key instead of a login (index.mjs verified it and is
+      // the only one who can set this header): its own, smaller API.
+      const key = request.headers.get('x-agenthub-key');
+      const v1 = /^\/api\/v1(\/|$)/.test(url.pathname);
+      if (v1 !== !!key) return Response.json({ ok: false, error: 'forbidden' }, { status: 403 });
+      const invoke = v1
+        ? () => openApi.handle({ ctxFor: (t) => this.ctx(userId, t), key: { ...JSON.parse(key), userId }, origin: url.origin }, request.method, url.pathname, body)
+        : () => core.api(this.ctx(userId, teamId), request.method, url.pathname, body);
       let result;
-      const taskMutation = request.method !== 'GET' && url.pathname.match(/^\/api\/tasks\/([^/]+)/);
+      const taskMutation = request.method !== 'GET' && url.pathname.match(/^\/api\/(?:tasks|v1\/conversations)\/([^/]+)/);
       this._editingTasks ??= new Set();
       if (taskMutation && this._editingTasks.has(taskMutation[1])) return Response.json({ error: 'message edit in progress' }, { status: 409 });
       if (request.method === 'POST' && url.pathname.endsWith('/edit-message') && taskMutation) {

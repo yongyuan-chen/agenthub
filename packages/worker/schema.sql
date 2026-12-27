@@ -487,3 +487,20 @@ CREATE TABLE IF NOT EXISTS task_model_overrides (
   task_id TEXT PRIMARY KEY,
   model   TEXT NOT NULL
 );
+
+-- Keys a user hands to another AI (or a script) so it can manage their
+-- AgentHub through /api/v1 — see api-keys.mjs / open-api.mjs. Only the hash
+-- is kept; `hint` is the first few characters, to tell keys apart in the list.
+-- scope: 'read' | 'manage'. expires_at NULL = never.
+CREATE TABLE IF NOT EXISTS api_keys (
+  id           TEXT PRIMARY KEY,
+  user_id      TEXT NOT NULL,
+  name         TEXT NOT NULL,
+  token_hash   TEXT NOT NULL UNIQUE,
+  hint         TEXT NOT NULL,
+  scope        TEXT NOT NULL,
+  created_at   INTEGER NOT NULL,
+  expires_at   INTEGER,
+  last_used_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_api_keys_user ON api_keys(user_id);

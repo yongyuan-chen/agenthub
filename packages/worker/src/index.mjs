@@ -11,6 +11,8 @@ import { sha256Hex } from '../../shared/protocol.mjs';
 import { getAgentByName } from 'agents';
 import * as accounts from './accounts.mjs';
 import * as nodeAuth from './node-auth.mjs';
+import * as apiKeys from './api-keys.mjs';
+import { aiGuide } from './ai-guide.mjs';
 
 async function resolveUser(request, url, env) {
   const header = request.headers.get('authorization') || '';
@@ -26,7 +28,29 @@ async function resolveUser(request, url, env) {
 function withUser(request, userId) {
   const headers = new Headers(request.headers);
   headers.set('x-agenthub-user', userId);
+  headers.delete('x-agenthub-key');   // ours to say, never the caller's
   return new Request(request, { headers });
+}
+
+// A bare host typed without https:// arrives over http; the commands and
+// links in the text pages should still be the https ones.
+const publicOrigin = (url) => (url.protocol === 'http:' && !/^(localhost|127\.|\[::1\])/.test(url.hostname) ? `https://${url.host}` : url.origin);
+
+// /api/v1: account API keys only, and only in a header — a key in a URL ends
+// up in logs and browser histories.
+async function openApi(request, env, url) {
+  if (publicOrigin(url) !== url.origin) {
+    return Response.json({ ok: false, error: `use https: ${publicOrigin(url)}${url.pathname}` }, { status: 400 });
+  }
+  const bearer = (request.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
+  const key = await apiKeys.resolve(env.DB, bearer || request.headers.get('x-api-key') || '');
+  if (!key) {
+    return Response.json({ ok: false, error: 'missing, wrong or expired API key: send it as "Authorization: Bearer ahk_..."', docs: `${publicOrigin(url)}/ai` }, { status: 401 });
+  }
+  const headers = new Headers(request.headers);
+  headers.set('x-agenthub-user', key.userId);
+  headers.set('x-agenthub-key', JSON.stringify({ id: key.id, scope: key.scope }));
+  return env.HUB.get(env.HUB.idFromName('hub')).fetch(new Request(request, { headers }));
 }
 
 async function nodeTokenOk(env, nodeId, token) {
@@ -161,12 +185,14 @@ export default {
     if (pathname === '/' && request.method === 'GET' && nodeAuth.isCliClient(request.headers.get('user-agent') || '')) {
       let registrationOpen = true;
       try { registrationOpen = (await accounts.registrationStatus(env.DB)).open; } catch { /* default open */ }
-      // A bare `curl agenthub.win` arrives over http; the commands it prints
-      // should still be the https ones.
-      const origin = url.protocol === 'http:' && !/^(localhost|127\.|\[::1\])/.test(url.hostname) ? `https://${url.host}` : url.origin;
-      return new Response(nodeAuth.cliGuide(origin, { registrationOpen }), {
+      return new Response(nodeAuth.cliGuide(publicOrigin(url), { registrationOpen }), {
         headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', vary: 'user-agent' },
       });
+    }
+
+    // The manual a user hands to another AI together with an API key.
+    if (pathname === '/ai' && (request.method === 'GET' || request.method === 'HEAD')) {
+      return new Response(aiGuide(publicOrigin(url)), { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-cache' } });
     }
 
     // The installers are static assets, but the one-liner shouldn't have to
@@ -276,6 +302,8 @@ export default {
       const agent = await getAgentByName(env.SUPERVISOR, userId);
       return agent.fetch(request);
     }
+
+    if (/^\/api\/v1(\/|$)/.test(pathname)) return openApi(request, env, url);
 
     if (pathname.startsWith('/api/')) {
       const userId = await resolveUser(request, url, env);

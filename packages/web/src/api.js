@@ -47,6 +47,9 @@ export const api = {
   login: (username, password) => anon('/api/login', { username, password }),
   logout: () => req('POST', '/api/logout', {}).catch(() => {}),
   me: () => req('GET', '/api/me'),
+  apiKeys: () => req('GET', '/api/api-keys'),
+  createApiKey: (body) => req('POST', '/api/api-keys', body),
+  deleteApiKey: (id) => req('DELETE', `/api/api-keys/${id}`),
   // 「VS Code」: a one-time link to this task's node's code-server.
   vscodeOpen: (body) => req('POST', '/api/vscode/open', body),
   getSettings: () => req('GET', '/api/settings'),

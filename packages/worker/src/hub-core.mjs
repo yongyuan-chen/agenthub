@@ -15,6 +15,7 @@
 //   now()                         -> epoch ms
 import { userCanTransition, ulid, sha256Hex, MAX_IMAGES_PER_MESSAGE, MAX_ATTACHMENT_TOTAL_RAW_BYTES, ALLOWED_IMAGE_MIME_TYPES, PROTOCOL_VERSION, BACKENDS, DEFAULT_BACKEND, isValidClientMessageId, OUTBOUND_MESSAGE_TTL_MS, FEATURE_MESSAGE_ACK, FEATURE_TASK_IMAGES, FEATURE_FILE_IO, FEATURE_SESSION_FORK, FEATURE_MESSAGE_REWIND, FEATURE_CLI_UPGRADE, FEATURE_MULTI_AGENT, FEATURE_NATIVE_AUTH, FEATURE_CLI_LOGIN, FEATURE_NODE_SESSIONS, FEATURE_TERMINAL, FEATURE_VSCODE, PROJECT_KINDS, DEFAULT_PROJECT_KIND, MAX_FILE_READ_BYTES } from '../../shared/protocol.mjs';
 import * as accounts from './accounts.mjs';
+import * as apiKeys from './api-keys.mjs';
 import { hashPassword } from './auth.mjs';
 import { cachedCliVersions } from './cli-releases.mjs';
 import { normalizeAuthCode } from './node-auth.mjs';
@@ -496,7 +497,7 @@ function sanitizeCliUpgrades(raw) {
 // node_cli_versions fills in on the node's next hello, and a missing
 // node_settings row means auto-upgrade is ON (see schema.sql — that default is
 // what lets every pre-existing node start upgrading with no backfill).
-async function attachNodeCliInfo(ctx, nodes) {
+export async function attachNodeCliInfo(ctx, nodes) {
   if (!nodes.length) return;
   const ids = nodes.map(n => n.id);
   const [verRows, setRows, authRows] = await Promise.all([
@@ -2698,6 +2699,14 @@ export async function api(ctx, method, pathname, body) {
     const user = await accounts.getUser(ctx.db, userId);
     if (!user) return err(404, 'user not found');
     return ok({ user });
+  }
+
+  // Keys for other AIs / scripts. Only reachable with a real login: a key
+  // itself never gets past /api/v1 (see index.mjs).
+  if (route[0] === 'api-keys') {
+    if (method === 'GET' && route.length === 1) return apiKeys.list(ctx.db, userId);
+    if (method === 'POST' && route.length === 1) return apiKeys.create(ctx.db, userId, body || {}, ctx.now());
+    if (method === 'DELETE' && route.length === 2) return apiKeys.remove(ctx.db, userId, route[1]);
   }
 
   if (route[0] === 'settings' && route.length === 1) {

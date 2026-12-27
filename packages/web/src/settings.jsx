@@ -41,6 +41,7 @@ function FetchModelsButton({ baseUrl, apiKey, onPick }) {
 const TABS = (isAdmin) => [
   { id: 'general', label: '常规' },
   { id: 'model', label: '模型' },
+  { id: 'apikey', label: 'API Key' },
   ...(isAdmin ? [{ id: 'team', label: '项目管理' }, { id: 'admin', label: '管理员' }] : []),
 ];
 
@@ -60,6 +61,7 @@ export function SettingsModal({ user, onClose, initialTab = 'general' }) {
         <div className="modal-tab-body">
           {tab === 'general' && <GeneralSection />}
           {tab === 'model' && <ModelProfilesSection />}
+          {tab === 'apikey' && <ApiKeySection />}
           {tab === 'team' && user?.isAdmin && <TeamManagementSection />}
           {tab === 'admin' && user?.isAdmin && (
             <>
@@ -74,6 +76,112 @@ export function SettingsModal({ user, onClose, initialTab = 'general' }) {
         </div>
       </div>
     </ModalBackdrop>
+  );
+}
+
+const day = (ms) => new Date(ms).toLocaleDateString('zh-CN');
+
+// Keys for letting another AI manage this account's AgentHub. The key is
+// shown once, together with a ready-to-paste message: the manual's link plus
+// the key is all the other AI needs.
+function ApiKeySection() {
+  const [keys, setKeys] = useState(null);
+  const [name, setName] = useState('');
+  const [scope, setScope] = useState('manage');
+  const [days, setDays] = useState('90');
+  const [created, setCreated] = useState(null);   // { key, info }
+  const [copied, setCopied] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const docs = `${location.origin}/ai`;
+
+  const load = () => api.apiKeys().then(r => setKeys(r.keys)).catch(e => setErr(e.message));
+  useEffect(() => { load(); }, []);
+
+  const create = async (e) => {
+    e.preventDefault();
+    setBusy(true); setErr('');
+    try {
+      setCreated(await api.createApiKey({ name: name.trim() || '给 AI 用', scope, days: days === 'never' ? null : Number(days) }));
+      setName('');
+      await load();
+    } catch (e2) { setErr(e2.message); }
+    setBusy(false);
+  };
+  const remove = async (k) => {
+    if (!confirm(`删除「${k.name}」?正在用它的 AI 会立刻失去访问权限。`)) return;
+    setBusy(true); setErr('');
+    try {
+      await api.deleteApiKey(k.id);
+      if (created?.info.id === k.id) setCreated(null);
+      await load();
+    } catch (e) { setErr(e.message); }
+    setBusy(false);
+  };
+  const copy = async (what, text) => {
+    try { await navigator.clipboard.writeText(text); setCopied(what); setTimeout(() => setCopied(''), 2000); } catch { /* select by hand */ }
+  };
+  const handoff = created && `请先阅读 ${docs} ,然后帮我管理 AgentHub。\nAPI Key:${created.key}\n权限:${created.info.scope === 'read' ? '只读' : '管理'}。先看看现在有哪些对话需要我处理。`;
+  const now = Date.now();
+
+  return (
+    <fieldset className="admin-section">
+      <legend>API Key</legend>
+      <p className="muted">
+        让别的 AI(Claude Code、Codex、你自己的脚本……)替你管理 AgentHub:看各个对话的进展、派任务、回复 agent、处理授权。
+        把 key 和 <a href="/ai" target="_blank" rel="noreferrer">使用文档</a> 一起发给它就行。对方需要能发 HTTP 请求。
+      </p>
+
+      {created && (
+        <div className="api-key-new">
+          <b>「{created.info.name}」已生成。key 只显示这一次,现在就复制:</b>
+          <textarea readOnly rows={4} value={handoff} onClick={e => e.target.select()} aria-label="发给 AI 的内容" />
+          <div className="row-inline">
+            <button type="button" onClick={() => copy('all', handoff)}>{copied === 'all' ? '已复制 ✓' : '复制整段,发给 AI'}</button>
+            <button type="button" className="ghost" onClick={() => copy('key', created.key)}>{copied === 'key' ? '已复制 ✓' : '只复制 key'}</button>
+            <button type="button" className="ghost link" onClick={() => setCreated(null)}>我已保存,收起</button>
+          </div>
+        </div>
+      )}
+
+      <form className="api-key-form" onSubmit={create}>
+        <label>名称<input value={name} onChange={e => setName(e.target.value)} placeholder="比如 给 Claude 用" maxLength={60} /></label>
+        <label>权限
+          <select value={scope} onChange={e => setScope(e.target.value)}>
+            <option value="manage">管理(查看 + 操作)</option>
+            <option value="read">只读(只能查看)</option>
+          </select>
+        </label>
+        <label>有效期
+          <select value={days} onChange={e => setDays(e.target.value)}>
+            <option value="7">7 天</option>
+            <option value="30">30 天</option>
+            <option value="90">90 天</option>
+            <option value="365">1 年</option>
+            <option value="never">永久</option>
+          </select>
+        </label>
+        <button type="submit" disabled={busy}>生成 key</button>
+      </form>
+      <p className="muted">
+        {scope === 'manage'
+          ? '⚠️ 有管理权限的 key 能让 agent 在你的节点上执行命令,等于把这些机器交给了对方,只发给你信任的 AI。它看不到你的模型 API key,也不能管理成员或再生成 key。'
+          : '只读 key 能看到你所有对话的内容,但不能发消息或做任何修改。'}
+      </p>
+      {err && <div className="err">{err}</div>}
+
+      {keys === null ? !err && <div className="muted">加载中…</div> : keys.map(k => (
+        <div className="row-inline profile-row" key={k.id}>
+          <span>{k.name}</span>
+          <span className="chip">{k.scope === 'read' ? '只读' : '管理'}</span>
+          <span className="muted">
+            <code>{k.hint}…</code> · {k.expiresAt === null ? '永久' : k.expiresAt < now ? '已过期' : `${day(k.expiresAt)} 到期`} · {k.lastUsedAt ? `最近使用 ${new Date(k.lastUsedAt).toLocaleString('zh-CN')}` : '还没用过'}
+          </span>
+          <button type="button" className="ghost deny" disabled={busy} onClick={() => remove(k)}>删除</button>
+        </div>
+      ))}
+      {keys && !keys.length && <div className="muted">还没有 API key</div>}
+    </fieldset>
   );
 }
 

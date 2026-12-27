@@ -1306,3 +1306,10 @@ button.node-login-btn { padding: 3px 12px; font-size: 12.5px; line-height: 1.5; 
 .cli-login-code { font-size: 20px; font-weight: 600; letter-spacing: 2px; padding: 4px 12px; user-select: all; }
 .btn-link { display: inline-block; padding: 8px 14px; border-radius: 10px; background: var(--brand-deep); color: #fff; text-decoration: none; font-weight: 600; font-size: 14px; }
 .ok-text { color: var(--green); font-weight: 600; }
+
+/* 设置 → API Key */
+.api-key-new { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid rgba(63, 138, 82, .35); border-radius: 12px; background: rgba(63, 138, 82, .07); }
+.api-key-new textarea { font-family: ui-monospace, monospace; font-size: 12.5px; resize: none; field-sizing: content; overflow-wrap: anywhere; }
+.api-key-new .row-inline { display: flex; flex-wrap: wrap; }
+.api-key-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
+.api-key-form label { flex: 1; min-width: 130px; }
