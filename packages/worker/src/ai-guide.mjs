@@ -123,7 +123,22 @@ model 和 account 都不填时:节点登录了官方账号就用它,否则用用
 - POST /projects:\`{"name": "..."}\` 新建项目
 - POST 或 DELETE /projects/:project/nodes/:node:把节点加入 / 移出项目
 - POST 或 DELETE /projects/:project/conversations/:id:把对话加入 / 移出项目(加入后项目成员都能看到)
+- POST /nodes/connect:把一台新机器接入账号,见下面「添加新机器」
 - POST /nodes/:node/rename:\`{"name": "..."}\`
+
+## 添加新机器(需要 manage)
+
+不需要用户去网页上点「连接」,你可以全程完成:
+1. 在新机器上运行安装命令(要能在那台机器上执行命令):
+   - macOS / Linux:\`curl -fsSL ${origin}/i | bash\`
+   - Windows PowerShell:\`irm ${origin}/i | iex\`
+2. 它会打印一个链接 ${origin}/connect/XXXX-XXXX,然后停在那里等待(15 分钟内有效)。让安装命令保持运行,不要中断,可以放后台并把输出写进文件来读链接。
+3. 调用接口确认:
+   \`POST /nodes/connect\` \`{"link": "${origin}/connect/XXXX-XXXX", "project": "加入哪个项目(可选)"}\`
+   返回 node(节点 id)、hostname、os_user,核对是不是你要接入的那台。
+4. 安装命令会自己继续跑完。一两分钟后在 \`GET /nodes\` 里看到它 online 为 true 就好了。
+
+只确认你自己或用户发起安装的机器,不要确认来历不明的链接。返回 410 表示链接过期或已经用过,在那台机器上重新运行安装命令拿新链接。
 
 ## 例子:派一个任务并拿到结果
 
@@ -142,7 +157,6 @@ curl -s -H "$H" '${origin}/api/v1/conversations/01ABC.../wait?after=0'   # done 
 ## 做不到的事
 
 用 key 不能:查看或修改模型 API key、管理 API key、邀请或移除项目成员、删除项目或节点、登录节点上的账号、打开终端、使用管理员功能。这些请用户在网页 ${origin} 里做。
-要添加新机器,请用户在那台机器上运行 \`curl -fsSL ${origin}/i | bash\`(Windows 用 PowerShell:\`irm ${origin}/i | iex\`),再打开它打印的链接点「连接」。
 
 401 = key 错误、过期或已被删除,请用户到 AgentHub → 设置 → API Key 重新生成。403 = 没有权限。
 `;

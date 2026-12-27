@@ -128,7 +128,7 @@ function ApiKeySection() {
     <fieldset className="admin-section">
       <legend>API Key</legend>
       <p className="muted">
-        让别的 AI(Claude Code、Codex、你自己的脚本……)替你管理 AgentHub:看各个对话的进展、派任务、回复 agent、处理授权。
+        让别的 AI(Claude Code、Codex、你自己的脚本……)替你管理 AgentHub:看各个对话的进展、派任务、回复 agent、处理授权、接入新机器。
         把 key 和 <a href="/ai" target="_blank" rel="noreferrer">使用文档</a> 一起发给它就行。对方需要能发 HTTP 请求。
       </p>
 

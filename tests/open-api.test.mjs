@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { makeD1 } from './d1-shim.mjs';
 import * as core from '../packages/worker/src/hub-core.mjs';
 import * as apiKeys from '../packages/worker/src/api-keys.mjs';
+import * as nodeAuth from '../packages/worker/src/node-auth.mjs';
 import * as openApi from '../packages/worker/src/open-api.mjs';
 import { aiGuide } from '../packages/worker/src/ai-guide.mjs';
 import { EXECUTOR_FEATURES, PROTOCOL_VERSION } from '../packages/shared/protocol.mjs';
@@ -200,6 +201,26 @@ test('open api: decisions — high risk needs the user, questions need answers, 
   sent.length = 0;
   assert.equal((await decide({ request_id: 'r2', behavior: 'allow', answers: { '哪个?': 'A' } })).status, 200);
   assert.deepEqual(sent[0].updatedInput, { ...q, answers: { '哪个?': 'A' } });
+});
+
+test('open api: connects a new machine from the link its installer printed', async () => {
+  const { as, db } = await setup();
+  const start = async (hostname) => (await nodeAuth.start(db, { tokenHash: 'a'.repeat(64), id: `${hostname}-admin`, hostname, user: 'admin', labels: [] }, 'https://hub.test', Date.now())).body;
+  const a = await start('win-1');
+  assert.ok(a.url, JSON.stringify(a));
+  const me = as('u1');
+  assert.equal((await as('u1', 'read')('POST', 'nodes/connect', { link: a.url })).status, 403);
+  assert.equal((await me('POST', 'nodes/connect', {})).status, 400);
+  assert.equal((await me('POST', 'nodes/connect', { code: 'ZZZZ-ZZZZ' })).status, 404);
+  await me('POST', 'projects', { name: 'Lab' });
+  assert.equal((await as('u2')('POST', 'nodes/connect', { link: a.url, project: 'Lab' })).status, 404, 'not their project');
+  const r = await me('POST', 'nodes/connect', { link: a.url, project: 'Lab' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual([r.body.hostname, r.body.reconnected], ['win-1', false]);
+  assert.equal((await nodeAuth.status(db, a.code, Date.now())).body.nodeId, r.body.node, 'the waiting installer is let through');
+  assert.deepEqual((await me('GET', 'nodes?project=Lab')).body.nodes.map(n => n.id), [r.body.node]);
+  assert.equal((await me('POST', 'nodes/connect', { link: a.url })).status, 410, 'once only');
+  assert.equal((await me('POST', 'nodes/connect', { code: (await start('win-2')).code })).status, 200, 'a bare code works too');
 });
 
 test('ai guide: documents every operation there is', () => {

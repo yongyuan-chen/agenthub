@@ -9,6 +9,7 @@
 // Mutations go through core.api with the key owner's identity, so every
 // ownership and membership rule stays in one place.
 import * as core from './hub-core.mjs';
+import * as nodeAuth from './node-auth.mjs';
 import { classifyRisk, parsePendingRequest } from './supervisor-core.mjs';
 import { ulid } from '../../shared/protocol.mjs';
 
@@ -221,6 +222,22 @@ const ROUTES = [
         last_seen_at: iso(n.last_heartbeat_at), cli_versions: n.cliVersions,
         accounts: Object.fromEntries(['claude', 'codex'].map(b => [b, !!n.nativeAuth?.[b]?.loggedIn])),
       })),
+    });
+  }],
+  // The 「连接」 click for a machine running the installer: whoever drives the
+  // install on that machine can finish it without a person at a browser.
+  ['POST', 'nodes/connect', 'manage', async (c, p, body) => {
+    const raw = String(body.link || body.code || '').trim();
+    const code = raw.match(/\/connect\/([A-Za-z0-9-]+)/)?.[1] ?? raw;
+    if (!/^[A-Za-z0-9-]{4,20}$/.test(code)) return err(400, 'link required: the .../connect/XXXX-XXXX link the installer printed');
+    const team = (await projectScope(c, body.project)) ?? null;
+    const req = await nodeAuth.status(c.db, code, Date.now());
+    if (req.status !== 200) return err(404, 'no such connect link; check it was copied whole, or run the installer again for a new one');
+    const r = await core.api(c.ctx(), 'POST', `/api/node-auth/${encodeURIComponent(code)}/approve`, { teamId: team?.id ?? null });
+    if (r.status !== 200) return r;
+    return ok({
+      node: r.body.id, reconnected: r.body.reused, hostname: req.body.hostname, os_user: req.body.user,
+      note: 'the installer on that machine now finishes by itself; the node shows online:true in GET /nodes within a minute or two',
     });
   }],
   ['POST', 'nodes/:node/rename', 'manage', async (c, p, body) => {
